@@ -152,6 +152,7 @@ export default async function TasksPage({ searchParams }: PageProps<"/tasks">) {
                 members={memberOptions}
                 workspaceId={workspace.id}
                 selfOnly={canAssign ? null : { userId }}
+                allowRecurring={canAssign}
               />
             ) : null}
           </div>

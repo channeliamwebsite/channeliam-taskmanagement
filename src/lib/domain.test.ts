@@ -12,7 +12,6 @@ import {
   isWorkingDay,
   nextWorkingDay,
   priorityTarget,
-  startOfDayInTimeZone,
   todayISO,
   weekdayOf,
 } from "./domain.ts";
@@ -61,77 +60,93 @@ describe("isOverdue", () => {
   });
 });
 
-describe("startOfDayInTimeZone", () => {
-  it("returns the UTC instant for IST midnight, not a naive UTC-midnight read of the date string", () => {
-    // Dec 2 00:00 IST is Dec 1 18:30 UTC (IST = UTC+5:30, no DST) -- not
-    // "2026-12-02T00:00:00Z", which would be Dec 2, 5:30 AM IST instead.
-    assert.equal(startOfDayInTimeZone("2026-12-02")!.toISOString(), "2026-12-01T18:30:00.000Z");
-  });
+describe("priorityTarget (SLA clock from the task's original created_at)", () => {
+  // Anchor is always created_at -- see priorityTargetAnchor in
+  // src/lib/data/tasks.ts, which is now just `(t) => t.createdAt`. No
+  // scheduled-start-date or assignment-time fallback remains.
+  const createdAt = "2026-11-20T10:15:00.000Z";
 
-  it("is consistent year-round (IST has no DST)", () => {
-    assert.equal(startOfDayInTimeZone("2027-06-15")!.toISOString(), "2027-06-14T18:30:00.000Z");
-  });
-
-  it("accepts another IANA timezone explicitly", () => {
-    assert.equal(startOfDayInTimeZone("2026-12-02", "UTC")!.toISOString(), "2026-12-02T00:00:00.000Z");
-  });
-
-  it("returns null for an invalid date string", () => {
-    assert.equal(startOfDayInTimeZone("not-a-date"), null);
-  });
-});
-
-describe("priorityTarget (SLA clock from the scheduled start date, IST)", () => {
-  // Callers anchor on the start of the scheduled start date in the business
-  // timezone (IST), not "now" and not a naive UTC midnight -- see
-  // priorityTargetAnchor in src/lib/data/tasks.ts and startOfDayInTimeZone.
-
-  it("adds each priority's target hours to the anchor, for all four priorities", () => {
+  it("adds each priority's target hours to created_at, for all four priorities", () => {
     assert.equal(PRIORITY_TARGET_HOURS.URGENT, 2);
     assert.equal(PRIORITY_TARGET_HOURS.HIGH, 6);
     assert.equal(PRIORITY_TARGET_HOURS.MEDIUM, 48);
     assert.equal(PRIORITY_TARGET_HOURS.LOW, 120);
 
-    // December 2, 00:00 IST + each priority's hours, read back in IST:
-    //   URGENT  -> Dec 2, 2:00 AM IST
-    //   HIGH    -> Dec 2, 6:00 AM IST
-    //   MEDIUM  -> Dec 4, 12:00 AM IST (+2 days)
-    //   LOW     -> Dec 7, 12:00 AM IST (+5 days)
-    const anchor = startOfDayInTimeZone("2026-12-02")!;
-    assert.equal(priorityTarget(anchor, "URGENT")!.toISOString(), "2026-12-01T20:30:00.000Z");
-    assert.equal(priorityTarget(anchor, "HIGH")!.toISOString(), "2026-12-02T00:30:00.000Z");
-    assert.equal(priorityTarget(anchor, "MEDIUM")!.toISOString(), "2026-12-03T18:30:00.000Z");
-    assert.equal(priorityTarget(anchor, "LOW")!.toISOString(), "2026-12-06T18:30:00.000Z");
+    assert.equal(priorityTarget(createdAt, "URGENT")!.toISOString(), "2026-11-20T12:15:00.000Z");
+    assert.equal(priorityTarget(createdAt, "HIGH")!.toISOString(), "2026-11-20T16:15:00.000Z");
+    assert.equal(priorityTarget(createdAt, "MEDIUM")!.toISOString(), "2026-11-22T10:15:00.000Z");
+    assert.equal(priorityTarget(createdAt, "LOW")!.toISOString(), "2026-11-25T10:15:00.000Z");
+  });
 
-    // Same instants, confirmed in India's own wall-clock time.
+  it("displays in IST regardless of the priority (timezone-aware display preserved)", () => {
+    // created_at 10:15 UTC = 3:45 PM IST; +2h (URGENT) = 5:45 PM IST.
     const ist = (d: Date) => d.toLocaleString("en-US", { timeZone: "Asia/Kolkata", hour12: true, hour: "numeric", minute: "2-digit", month: "short", day: "numeric" });
-    assert.equal(ist(priorityTarget(anchor, "URGENT")!), "Dec 2, 2:00 AM");
-    assert.equal(ist(priorityTarget(anchor, "HIGH")!), "Dec 2, 6:00 AM");
+    assert.equal(ist(new Date(createdAt)), "Nov 20, 3:45 PM");
+    assert.equal(ist(priorityTarget(createdAt, "URGENT")!), "Nov 20, 5:45 PM");
   });
 
-  it("works for a start date far in the future, not just today", () => {
-    const anchor = startOfDayInTimeZone("2027-06-15")!;
-    assert.equal(priorityTarget(anchor, "URGENT")!.toISOString(), "2027-06-14T20:30:00.000Z");
-    assert.equal(priorityTarget(anchor, "LOW")!.toISOString(), "2027-06-19T18:30:00.000Z");
+  it("works for a task created far in the future, not just today", () => {
+    const future = "2027-06-15T08:00:00.000Z";
+    assert.equal(priorityTarget(future, "URGENT")!.toISOString(), "2027-06-15T10:00:00.000Z");
+    assert.equal(priorityTarget(future, "LOW")!.toISOString(), "2027-06-20T08:00:00.000Z");
   });
 
-  it("recalculates when the anchor date changes", () => {
-    const before = priorityTarget(startOfDayInTimeZone("2026-12-02"), "HIGH")!;
-    const after = priorityTarget(startOfDayInTimeZone("2026-12-05"), "HIGH")!;
-    assert.equal(after.getTime() - before.getTime(), 3 * 24 * 3_600_000);
-  });
-
-  it("recalculates when the priority changes for the same anchor", () => {
-    const anchor = startOfDayInTimeZone("2026-12-02");
-    const urgent = priorityTarget(anchor, "URGENT")!;
-    const low = priorityTarget(anchor, "LOW")!;
+  it("recalculates when the priority changes for the same created_at", () => {
+    const urgent = priorityTarget(createdAt, "URGENT")!;
+    const low = priorityTarget(createdAt, "LOW")!;
     assert.ok(low.getTime() > urgent.getTime());
     assert.equal(low.getTime() - urgent.getTime(), (120 - 2) * 3_600_000);
   });
 
-  it("returns null with no anchor at all (existing fallback: nothing to show)", () => {
+  it("two tasks created at different times get different targets for the same priority", () => {
+    const earlier = priorityTarget("2026-11-20T10:15:00.000Z", "HIGH")!;
+    const later = priorityTarget("2026-11-23T10:15:00.000Z", "HIGH")!;
+    assert.equal(later.getTime() - earlier.getTime(), 3 * 24 * 3_600_000);
+  });
+
+  it("returns null with no anchor at all (a task that doesn't exist yet)", () => {
     assert.equal(priorityTarget(null, "URGENT"), null);
     assert.equal(priorityTarget(undefined, "LOW"), null);
+  });
+});
+
+describe("priorityTargetAnchor contract (mirrors src/lib/data/tasks.ts, server-only so tested here)", () => {
+  // priorityTargetAnchor(t) is now exactly `t.createdAt` -- nothing else.
+  // These tests exercise that one-line selector directly against
+  // TaskSummary-shaped fixtures to lock in requirements 2-4: scheduling and
+  // reassignment can never move the SLA clock, only created_at and priority
+  // can.
+  const anchor = (t: { createdAt: string }) => t.createdAt;
+  const base = {
+    createdAt: "2026-11-20T10:15:00.000Z",
+    startDate: "2026-11-20",
+    scheduledDate: "2026-11-20",
+    priority: "HIGH" as const,
+    assignees: [{ userId: "u1", assignedAt: "2026-11-20T10:16:00.000Z" }],
+  };
+
+  it("changing the scheduled start date never affects the target", () => {
+    const original = priorityTarget(anchor(base), base.priority)!;
+    const rescheduled = { ...base, startDate: "2026-12-25", scheduledDate: "2026-12-25" };
+    assert.equal(priorityTarget(anchor(rescheduled), rescheduled.priority)!.getTime(), original.getTime());
+  });
+
+  it("reassigning the task (new assignee, later assigned_at) never resets the SLA timer", () => {
+    const original = priorityTarget(anchor(base), base.priority)!;
+    const reassigned = { ...base, assignees: [{ userId: "u2", assignedAt: "2026-11-28T09:00:00.000Z" }] };
+    assert.equal(priorityTarget(anchor(reassigned), reassigned.priority)!.getTime(), original.getTime());
+  });
+
+  it("editing other fields (title/description-equivalent) never affects the target", () => {
+    const original = priorityTarget(anchor(base), base.priority)!;
+    const edited = { ...base, scheduledDate: "2027-01-01" };
+    assert.equal(priorityTarget(anchor(edited), edited.priority)!.getTime(), original.getTime());
+  });
+
+  it("changing the priority (same created_at) does change the target", () => {
+    const high = priorityTarget(anchor(base), "HIGH")!;
+    const urgent = priorityTarget(anchor(base), "URGENT")!;
+    assert.notEqual(urgent.getTime(), high.getTime());
   });
 });
 

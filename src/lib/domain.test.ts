@@ -4,12 +4,15 @@ import { describe, it } from "node:test";
 import {
   PRIORITIES,
   PRIORITY_LABELS,
+  PRIORITY_TARGET_HOURS,
   addDaysISO,
   isOverdue,
   isPriority,
   isTaskStatus,
   isWorkingDay,
   nextWorkingDay,
+  priorityTarget,
+  startOfDayInTimeZone,
   todayISO,
   weekdayOf,
 } from "./domain.ts";
@@ -55,6 +58,80 @@ describe("isOverdue", () => {
     assert.equal(isOverdue("2026-10-11", "COMPLETED", "2026-10-12"), false);
     assert.equal(isOverdue("2026-10-11", "CANCELLED", "2026-10-12"), false);
     assert.equal(isOverdue(null, "TODO", "2026-10-12"), false);
+  });
+});
+
+describe("startOfDayInTimeZone", () => {
+  it("returns the UTC instant for IST midnight, not a naive UTC-midnight read of the date string", () => {
+    // Dec 2 00:00 IST is Dec 1 18:30 UTC (IST = UTC+5:30, no DST) -- not
+    // "2026-12-02T00:00:00Z", which would be Dec 2, 5:30 AM IST instead.
+    assert.equal(startOfDayInTimeZone("2026-12-02")!.toISOString(), "2026-12-01T18:30:00.000Z");
+  });
+
+  it("is consistent year-round (IST has no DST)", () => {
+    assert.equal(startOfDayInTimeZone("2027-06-15")!.toISOString(), "2027-06-14T18:30:00.000Z");
+  });
+
+  it("accepts another IANA timezone explicitly", () => {
+    assert.equal(startOfDayInTimeZone("2026-12-02", "UTC")!.toISOString(), "2026-12-02T00:00:00.000Z");
+  });
+
+  it("returns null for an invalid date string", () => {
+    assert.equal(startOfDayInTimeZone("not-a-date"), null);
+  });
+});
+
+describe("priorityTarget (SLA clock from the scheduled start date, IST)", () => {
+  // Callers anchor on the start of the scheduled start date in the business
+  // timezone (IST), not "now" and not a naive UTC midnight -- see
+  // priorityTargetAnchor in src/lib/data/tasks.ts and startOfDayInTimeZone.
+
+  it("adds each priority's target hours to the anchor, for all four priorities", () => {
+    assert.equal(PRIORITY_TARGET_HOURS.URGENT, 2);
+    assert.equal(PRIORITY_TARGET_HOURS.HIGH, 6);
+    assert.equal(PRIORITY_TARGET_HOURS.MEDIUM, 48);
+    assert.equal(PRIORITY_TARGET_HOURS.LOW, 120);
+
+    // December 2, 00:00 IST + each priority's hours, read back in IST:
+    //   URGENT  -> Dec 2, 2:00 AM IST
+    //   HIGH    -> Dec 2, 6:00 AM IST
+    //   MEDIUM  -> Dec 4, 12:00 AM IST (+2 days)
+    //   LOW     -> Dec 7, 12:00 AM IST (+5 days)
+    const anchor = startOfDayInTimeZone("2026-12-02")!;
+    assert.equal(priorityTarget(anchor, "URGENT")!.toISOString(), "2026-12-01T20:30:00.000Z");
+    assert.equal(priorityTarget(anchor, "HIGH")!.toISOString(), "2026-12-02T00:30:00.000Z");
+    assert.equal(priorityTarget(anchor, "MEDIUM")!.toISOString(), "2026-12-03T18:30:00.000Z");
+    assert.equal(priorityTarget(anchor, "LOW")!.toISOString(), "2026-12-06T18:30:00.000Z");
+
+    // Same instants, confirmed in India's own wall-clock time.
+    const ist = (d: Date) => d.toLocaleString("en-US", { timeZone: "Asia/Kolkata", hour12: true, hour: "numeric", minute: "2-digit", month: "short", day: "numeric" });
+    assert.equal(ist(priorityTarget(anchor, "URGENT")!), "Dec 2, 2:00 AM");
+    assert.equal(ist(priorityTarget(anchor, "HIGH")!), "Dec 2, 6:00 AM");
+  });
+
+  it("works for a start date far in the future, not just today", () => {
+    const anchor = startOfDayInTimeZone("2027-06-15")!;
+    assert.equal(priorityTarget(anchor, "URGENT")!.toISOString(), "2027-06-14T20:30:00.000Z");
+    assert.equal(priorityTarget(anchor, "LOW")!.toISOString(), "2027-06-19T18:30:00.000Z");
+  });
+
+  it("recalculates when the anchor date changes", () => {
+    const before = priorityTarget(startOfDayInTimeZone("2026-12-02"), "HIGH")!;
+    const after = priorityTarget(startOfDayInTimeZone("2026-12-05"), "HIGH")!;
+    assert.equal(after.getTime() - before.getTime(), 3 * 24 * 3_600_000);
+  });
+
+  it("recalculates when the priority changes for the same anchor", () => {
+    const anchor = startOfDayInTimeZone("2026-12-02");
+    const urgent = priorityTarget(anchor, "URGENT")!;
+    const low = priorityTarget(anchor, "LOW")!;
+    assert.ok(low.getTime() > urgent.getTime());
+    assert.equal(low.getTime() - urgent.getTime(), (120 - 2) * 3_600_000);
+  });
+
+  it("returns null with no anchor at all (existing fallback: nothing to show)", () => {
+    assert.equal(priorityTarget(null, "URGENT"), null);
+    assert.equal(priorityTarget(undefined, "LOW"), null);
   });
 });
 

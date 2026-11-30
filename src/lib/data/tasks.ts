@@ -3,7 +3,7 @@ import "server-only";
 import { cache } from "react";
 
 import type { Session } from "@/lib/auth/dal";
-import { formatDateTime, priorityTarget, todayISO, type Priority, type TaskStatus, type TaskType } from "@/lib/domain";
+import { formatDateTime, priorityTarget, startOfDayInTimeZone, todayISO, type Priority, type TaskStatus, type TaskType } from "@/lib/domain";
 import { isCarriedForward as isCarriedForwardPure, taskFlags as taskFlagsPure } from "@/lib/scheduling";
 import { createClient } from "@/lib/supabase/server";
 import { canAssignTaskAs, canEditOrDeleteOwnTaskAs, canManageTaskAs } from "@/lib/task-permissions";
@@ -527,19 +527,34 @@ export function assignedAtOf(t: Pick<TaskSummary, "assignees">): string | null {
   return t.assignees.reduce<string | null>((min, a) => (!min || a.assignedAt < min ? a.assignedAt : min), null);
 }
 
+/**
+ * The instant the priority SLA clock starts from: midnight of the task's
+ * scheduled start date in the business timezone (IST) -- never a naive UTC
+ * midnight read of the date string, which would silently shift the target by
+ * IST's +5:30 offset. So the target always reflects when the work is
+ * actually scheduled to begin, not when it happened to be created or
+ * assigned. Falls back to the assignment time when there's no start date yet
+ * (existing behaviour, unchanged) -- never "no target" just because a start
+ * date hasn't been set.
+ */
+export function priorityTargetAnchor(t: Pick<TaskSummary, "assignees" | "startDate">): string | Date | null {
+  return t.startDate ? startOfDayInTimeZone(t.startDate) : assignedAtOf(t);
+}
+
 /** Priority target for a task and whether it has passed (open tasks only). */
-export function priorityTargetInfo(t: Pick<TaskSummary, "assignees" | "priority" | "status">) {
-  const target = priorityTarget(assignedAtOf(t), t.priority);
+export function priorityTargetInfo(t: Pick<TaskSummary, "assignees" | "priority" | "status" | "startDate">) {
+  const target = priorityTarget(priorityTargetAnchor(t), t.priority);
   const open = t.status !== "COMPLETED" && t.status !== "CANCELLED";
   return { target, missed: Boolean(target) && open && target!.getTime() < Date.now() };
 }
 
 export function taskFlags(t: TaskSummary, today = todayISO()) {
   const flags = taskFlagsPure(t, today);
-  // Priority target (assignment time + P1 2h / P2 6h / P3 48h / P4 120h).
+  // Priority target: the scheduled start date (start of day) + P1 2h / P2 6h
+  // / P3 48h / P4 120h, falling back to assignment time with no start date.
   // Shown alongside — never instead of — the manually set due date.
   if (t.status !== "COMPLETED" && t.status !== "CANCELLED") {
-    const target = priorityTarget(assignedAtOf(t), t.priority);
+    const target = priorityTarget(priorityTargetAnchor(t), t.priority);
     if (target) {
       flags.push(
         target.getTime() < Date.now()

@@ -4,7 +4,13 @@ import { refresh } from "next/cache";
 
 import { dbError, fail, getActor, ok, type ActionResult } from "./shared";
 
-const JOBS = new Set(["daily-task-reminders", "daily-morning-reports", "client-reports", "evening-report-reminders"]);
+const JOBS = new Set([
+  "daily-task-reminders",
+  "daily-morning-reports",
+  "client-reports",
+  "evening-report-reminders",
+  "generate-recurring-task-occurrences",
+]);
 
 /** Super admins: run one of the app's idempotent scheduled jobs now (public.retry_scheduled_job, migration 037). */
 export async function retryScheduledJob(name: string): Promise<ActionResult<{ processed: number }>> {

@@ -230,8 +230,8 @@ select is(
    from public.daily_reports where id = '4d000000-0000-4000-8000-000000000001'),
   'Legacy work|t|t', 'historical report without a snapshot is readable and unchanged');
 set local request.jwt.claims to '{"sub":"1a000000-0000-4000-8000-000000000002","role":"authenticated"}';
-select is((select count(*)::int from public.daily_reports where workspace_id = '2b000000-0000-4000-8000-000000000001'), 2,
-  'workspace admin still reads team reports (today + historical)');
+select is((select count(*)::int from public.daily_reports where workspace_id = '2b000000-0000-4000-8000-000000000001'), 0,
+  'workspace admin can no longer read the owner''s team reports (055)');
 set local request.jwt.claims to '{"sub":"1a000000-0000-4000-8000-000000000003","role":"authenticated"}';
 select is((select count(*)::int from public.daily_reports where workspace_id = '2b000000-0000-4000-8000-000000000001'), 2,
   'super admin still reads workspace reports');

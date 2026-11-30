@@ -30,6 +30,11 @@ export type TaskSummary = {
   /** Day the work is planned for (distinct from start and due dates). */
   scheduledDate: string | null;
   dueDate: string | null;
+  /** Recurring occurrences only: time-of-day paired with scheduledDate, and the hour-precision instant dueDate was derived from. Null for every manually-created task. */
+  scheduledTime: string | null;
+  dueAt: string | null;
+  /** Set only on a generated occurrence (migration 054); null for every manually-created task. */
+  recurringScheduleId: string | null;
   progress: number;
   parentTaskId: string | null;
   projectId: string;
@@ -47,7 +52,8 @@ export type TaskSummary = {
 };
 
 const TASK_SUMMARY_SELECT = `
-  id, title, status, priority, task_type, start_date, scheduled_date, due_date, progress,
+  id, title, status, priority, task_type, start_date, scheduled_date, due_date, scheduled_time, due_at,
+  recurring_schedule_id, progress,
   parent_task_id, project_id, created_by, updated_at, completed_at,
   project:projects!tasks_project_id_fkey(name, client_id, client_name, client:clients!projects_client_id_fkey(name)),
   assignees:task_assignees!task_assignees_task_id_fkey(
@@ -65,6 +71,9 @@ type TaskSummaryRow = {
   start_date: string | null;
   scheduled_date: string | null;
   due_date: string | null;
+  scheduled_time: string | null;
+  due_at: string | null;
+  recurring_schedule_id: string | null;
   progress: number;
   parent_task_id: string | null;
   project_id: string;
@@ -92,6 +101,9 @@ function toSummary(row: TaskSummaryRow, counts?: Map<string, { total: number; do
     startDate: row.start_date,
     scheduledDate: row.scheduled_date,
     dueDate: row.due_date,
+    scheduledTime: row.scheduled_time,
+    dueAt: row.due_at,
+    recurringScheduleId: row.recurring_schedule_id,
     progress: row.progress,
     parentTaskId: row.parent_task_id,
     projectId: row.project_id,
@@ -173,6 +185,10 @@ export type TaskFilters = {
   sort?: TaskSort;
   /** Only tasks completed at or after this instant (ISO timestamp). */
   completedAfter?: string;
+  /** Recurring occurrences only (migration 054): tasks.recurring_schedule_id is not null. */
+  occurrencesOnly?: boolean;
+  occurrenceFrom?: string;
+  occurrenceTo?: string;
 };
 
 type Supabase = Awaited<ReturnType<typeof createClient>>;
@@ -205,6 +221,9 @@ function filteredTasks(supabase: Supabase, filters: TaskFilters, options?: { cou
   if (filters.startTo) query = query.lte("start_date", filters.startTo);
   if (filters.dueFrom) query = query.gte("due_date", filters.dueFrom);
   if (filters.dueTo) query = query.lte("due_date", filters.dueTo);
+  if (filters.occurrencesOnly) query = query.not("recurring_schedule_id", "is", null);
+  if (filters.occurrenceFrom) query = query.gte("occurrence_date", filters.occurrenceFrom);
+  if (filters.occurrenceTo) query = query.lte("occurrence_date", filters.occurrenceTo);
   if (filters.search?.trim()) {
     const term = filters.search.trim().slice(0, 100).replace(/[\\%_]/g, (ch) => `\\${ch}`);
     query = query.ilike("title", `%${term}%`);
@@ -478,6 +497,8 @@ export function toTaskRows(tasks: TaskSummary[], session: Session, today = today
     priority: t.priority,
     scheduledDate: t.scheduledDate,
     dueDate: t.dueDate,
+    scheduledTime: t.scheduledTime,
+    dueAt: t.dueAt,
     progress: t.progress,
     parentTaskId: t.parentTaskId,
     projectName: t.projectName,

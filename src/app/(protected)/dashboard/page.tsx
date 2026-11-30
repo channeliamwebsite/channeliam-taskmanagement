@@ -39,16 +39,21 @@ import { ROLE_LABELS } from "@/lib/auth/roles";
 import { listClients } from "@/lib/data/clients";
 import { loadDailyTracking } from "@/lib/data/daily-tracking-data";
 import { summarizeTracking } from "@/lib/daily-tracking";
+import { computeDailySubmissionStats, groupSubmissionsByAssignee } from "@/lib/daily-tasks";
 import { loadError } from "@/lib/data/errors";
 import { loadTeamToday } from "@/lib/data/team-today-data";
 import { listProjectOptions, listProjects, type ProjectSummary } from "@/lib/data/projects";
-import { listAssignedProjectIds, listTasks, type TaskSummary } from "@/lib/data/tasks";
+import { listAssignedProjectIds, listTasks, toTaskRows, type TaskSummary } from "@/lib/data/tasks";
+import { listEmployeeOccurrences, listRecurringSchedules, listTodaysOccurrences, type RecurringSchedule } from "@/lib/data/recurring-schedules";
 import {
   loadCompanyDepartmentTaskCounts,
   loadCompanyEmployeeTaskCounts,
   loadCompanyProjectTaskCounts,
   loadCompanyTaskStatusCounts,
 } from "@/lib/data/super-admin-aggregates";
+import { DailySubmissionOverview } from "@/components/dashboard/daily-submission-overview";
+import { DailyTasksPanel } from "@/components/tasks/daily-tasks-panel";
+import { RecurringSchedulesList } from "@/components/tasks/recurring-schedules-list";
 import { uniqueById } from "@/lib/task-query";
 import {
   canCreateProjects,
@@ -181,7 +186,30 @@ export default async function DashboardPage({ searchParams }: PageProps<"/dashbo
   // genuinely needs full history, so it's served by a separate id/project_id
   // only query (no joins) instead of widening either scope back out.
   const needsProjectHistory = isIndividual || isOperationalManager;
-  const [tasks, projects, members, team, projectOptions, myReport, tracking, canCreate, clients, assignedProjectIds] = await Promise.all([
+  // Step 2 (daily recurring tasks): Admin/Operational Manager need today's
+  // occurrences for the Daily Submission overview; all three roles that can
+  // ever see a recurring schedule (Admin, Operational Manager, and Super
+  // Admin read-only, 046) need the schedules list -- both joined into this
+  // same Promise.all, not a second sequential batch (same reasoning as the
+  // Super Admin merge above).
+  const isDailySubmissionReader = isAdmin || isOperationalManager;
+  // My Day's own helper, for the Daily Tasks panel's three disjoint ranges.
+  const needsOwnOccurrences = isIndividual || isOperationalManager;
+  const [
+    tasks,
+    projects,
+    members,
+    team,
+    projectOptions,
+    myReport,
+    tracking,
+    canCreate,
+    clients,
+    assignedProjectIds,
+    dailyOccurrences,
+    recurringSchedules,
+    [previousOccurrences, todayOccurrences, upcomingOccurrences],
+  ] = await Promise.all([
     // Super Admin no longer needs any task rows fetched here at all: the
     // four company_*_task_counts RPCs (migration 053) and a dedicated bounded
     // query for Upcoming Deadlines, both below, replace this fetch entirely.
@@ -222,6 +250,19 @@ export default async function DashboardPage({ searchParams }: PageProps<"/dashbo
     needsProjectHistory
       ? listAssignedProjectIds(workspace.id, session.user.id, isOperationalManager ? { workspaceIds: departmentWorkspaceIds } : undefined)
       : Promise.resolve(null),
+    isDailySubmissionReader
+      ? listTodaysOccurrences(workspace.id, isOperationalManager ? departmentWorkspaceIds : undefined, workspaceToday(workspace))
+      : Promise.resolve([]),
+    isDailySubmissionReader || isSuperAdmin
+      ? listRecurringSchedules(workspace.id, isCompanyWideReader ? departmentWorkspaceIds : undefined)
+      : Promise.resolve([]),
+    needsOwnOccurrences
+      ? Promise.all([
+          listEmployeeOccurrences(workspace.id, session.user.id, "previous", workspaceToday(workspace)),
+          listEmployeeOccurrences(workspace.id, session.user.id, "today", workspaceToday(workspace)),
+          listEmployeeOccurrences(workspace.id, session.user.id, "upcoming", workspaceToday(workspace)),
+        ])
+      : Promise.resolve([[], [], []]),
   ]);
 
   const name = session.profile.fullName?.split(" ")[0] || session.profile.email || "there";
@@ -275,6 +316,7 @@ export default async function DashboardPage({ searchParams }: PageProps<"/dashbo
         departmentCountsRows={departmentCountsRows}
         projectCountsRows={projectCountsRows}
         upcomingDeadlines={upcomingDeadlines}
+        recurringSchedules={recurringSchedules}
       />
     );
   }
@@ -288,6 +330,8 @@ export default async function DashboardPage({ searchParams }: PageProps<"/dashbo
         projectOptions={projectOptions}
         clientOptions={clients.map((c) => ({ id: c.id, name: c.name }))}
         clients={canCreate ? clients.map((c) => ({ id: c.id, name: c.name })) : null}
+        dailyOccurrences={dailyOccurrences}
+        recurringSchedules={recurringSchedules}
       />
     );
   }
@@ -324,7 +368,35 @@ export default async function DashboardPage({ searchParams }: PageProps<"/dashbo
           <TeamTodayPanel rows={team.rows} tasksByUser={team.tasksByUser} totals={team.totals} today={team.today} />
         </Section>
       ) : null}
+      {/* Step 2: Operational Manager gets the same Daily Submission overview
+          Admin does (both "Task management within existing permissions" and
+          "Verify employee submissions"); Super Admin never reaches this
+          branch (isSuperAdmin returns above) so it never renders here. */}
+      {isOperationalManager ? (
+        <div className="mb-6 grid gap-6">
+          <DailySubmissionOverview
+            today={props.today}
+            stats={computeDailySubmissionStats(dailyOccurrences, props.today)}
+            employeeRows={groupSubmissionsByAssignee(dailyOccurrences, props.today)}
+            taskRows={dailyOccurrences}
+          />
+          <Section title="Recurring schedules" description="Company-wide, across every department workspace">
+            <RecurringSchedulesList schedules={recurringSchedules} canManage />
+          </Section>
+        </div>
+      ) : null}
       <IndividualDashboard {...props} report={myReport} timeZone={workspace.timezone} assignedProjectIds={assignedProjectIds} />
+      {needsOwnOccurrences ? (
+        <div className="mt-6">
+          <DailyTasksPanel
+            today={props.today}
+            dateLabel={formatDate(props.today)}
+            previousTasks={toTaskRows(previousOccurrences, session, props.today)}
+            todayTasks={toTaskRows(todayOccurrences, session, props.today)}
+            upcomingTasks={toTaskRows(upcomingOccurrences, session, props.today)}
+          />
+        </div>
+      ) : null}
     </>
   );
 }
@@ -353,6 +425,8 @@ type SuperAdminProps = Props & {
   projectCountsRows: Awaited<ReturnType<typeof loadCompanyProjectTaskCounts>>;
   /** Open, company-wide, due tomorrow through 7 days out -- a dedicated bounded query, not derived from `tasks`. */
   upcomingDeadlines: TaskSummary[];
+  /** Step 2: view-only for Super Admin (monitoring-only, 046) -- no pause/resume/stop here. */
+  recurringSchedules: RecurringSchedule[];
 };
 
 
@@ -382,6 +456,7 @@ function SuperAdminDashboard({
   departmentCountsRows,
   projectCountsRows,
   upcomingDeadlines,
+  recurringSchedules,
 }: SuperAdminProps) {
   // Admins and Individuals who are active (super admins review; they do not report).
   const employees = members
@@ -755,6 +830,11 @@ function SuperAdminDashboard({
       <Section title={`Upcoming deadlines (${upcomingCompanyWide.length})`} icon={CalendarDays} description="Next 7 days, company-wide" className="mt-6">
         <CompactTaskList tasks={upcomingCompanyWide.slice(0, 8)} today={today} empty="Nothing due in the next 7 days." showAssignee />
       </Section>
+
+      {/* Step 2: Super Admin is monitoring-only (046) -- view-only, no pause/resume/stop controls here. */}
+      <Section title="Recurring schedules" icon={ClipboardCheck} description="Company-wide, across every department workspace" className="mt-6">
+        <RecurringSchedulesList schedules={recurringSchedules} canManage={false} />
+      </Section>
     </>
   );
 }
@@ -868,6 +948,9 @@ type AdminProps = Props & {
   clientOptions: { id: string; name: string }[];
   /** Clients for Add project; null when the admin may not create projects in this workspace. */
   clients: { id: string; name: string }[] | null;
+  /** Step 2: today's generated occurrences across the workspace, for the Daily Submission overview. */
+  dailyOccurrences: TaskSummary[];
+  recurringSchedules: RecurringSchedule[];
 };
 
 /** One task line: title, where it belongs, who it is with, due date and status. */
@@ -914,7 +997,21 @@ function TaskLine({
  * Admin: personal work and work handed out to others, side by side; team
  * progress below. Creating a task uses the existing New task dialog.
  */
-function AdminDashboard({ session, workspace, tasks, projects, members, today, name, team, projectOptions, clientOptions, clients }: AdminProps) {
+function AdminDashboard({
+  session,
+  workspace,
+  tasks,
+  projects,
+  members,
+  today,
+  name,
+  team,
+  projectOptions,
+  clientOptions,
+  clients,
+  dailyOccurrences,
+  recurringSchedules,
+}: AdminProps) {
   const me = session.user.id;
   const handedOut = (t: TaskSummary) =>
     (t.createdBy === me || t.assignees.some((a) => a.assignedBy === me)) && t.assignees.some((a) => a.userId !== me);
@@ -950,7 +1047,14 @@ function AdminDashboard({ session, workspace, tasks, projects, members, today, n
         description={`${ROLE_LABELS[session.profile.role]} · ${workspace.name}`}
         actions={
           <div className="flex flex-wrap gap-2">
-            <NewTaskButton projects={projectOptions} clients={clientOptions} members={memberOptions} workspaceId={workspace.id} size="sm" />
+            <NewTaskButton
+              projects={projectOptions}
+              clients={clientOptions}
+              members={memberOptions}
+              workspaceId={workspace.id}
+              size="sm"
+              allowRecurring
+            />
             {clients ? (
               <ProjectFormButton
                 mode="create"
@@ -1065,6 +1169,18 @@ function AdminDashboard({ session, workspace, tasks, projects, members, today, n
       >
         <ProjectProgressList projects={projects.slice(0, 6)} empty="No projects yet." />
       </Section>
+
+      <div className="mt-6 grid gap-6">
+        <DailySubmissionOverview
+          today={today}
+          stats={computeDailySubmissionStats(dailyOccurrences, today)}
+          employeeRows={groupSubmissionsByAssignee(dailyOccurrences, today)}
+          taskRows={dailyOccurrences}
+        />
+        <Section title="Recurring schedules">
+          <RecurringSchedulesList schedules={recurringSchedules} canManage />
+        </Section>
+      </div>
     </>
   );
 }

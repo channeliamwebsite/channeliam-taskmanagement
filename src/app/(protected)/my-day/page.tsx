@@ -106,6 +106,7 @@ export default async function MyDayPage() {
             workspaceId={workspace.id}
             selfOnly={canAssign ? null : { userId: session.user.id }}
             label={canAssign ? "Add task" : "Add my task"}
+            allowRecurring={canAssign}
           />
         }
       />

@@ -60,8 +60,6 @@ describe("roles and permissions", () => {
     assert.equal(getPermissions("OPERATIONAL_MANAGER").createProjects, true);
     // Not Admin's organisation-structure administration (/team stays Admin+Super Admin only).
     assert.equal(getPermissions("OPERATIONAL_MANAGER").viewTeam, false);
-    // Daily Updates (company-wide monitoring, not organisation-structure) is granted.
-    assert.equal(getPermissions("OPERATIONAL_MANAGER").viewTeamReports, true);
   });
 
   it("lets admins and individuals submit daily reports; super admins only review them", () => {
@@ -69,6 +67,13 @@ describe("roles and permissions", () => {
     assert.equal(getPermissions("ADMIN").submitDailyReports, true);
     assert.equal(getPermissions("OPERATIONAL_MANAGER").submitDailyReports, true);
     assert.equal(getPermissions("SUPER_ADMIN").submitDailyReports, false);
+    assert.equal(getPermissions("SUPER_ADMIN").viewTeamReports, true);
+  });
+
+  it("daily reports (morning/evening) are personal: only Super Admin can view another employee's (055)", () => {
+    assert.equal(getPermissions("INDIVIDUAL").viewTeamReports, false);
+    assert.equal(getPermissions("ADMIN").viewTeamReports, false);
+    assert.equal(getPermissions("OPERATIONAL_MANAGER").viewTeamReports, false);
     assert.equal(getPermissions("SUPER_ADMIN").viewTeamReports, true);
   });
 

@@ -93,17 +93,16 @@ export default async function ReportsPage({ searchParams }: PageProps<"/reports"
   // Super admins monitor and compare reports; they do not submit their own.
   const canSubmit = session.permissions.submitDailyReports;
   const isSuperAdmin = session.profile.role === "SUPER_ADMIN";
-  const isOperationalManager = session.profile.role === "OPERATIONAL_MANAGER";
   const roleFilter = (get("role") in REPORTING_ROLES ? get("role") : "") as keyof typeof REPORTING_ROLES | "";
   const userId = session.user.id;
   const supabase = await createClient();
-  // Super Admin's "Organisation updates" view and Operational Manager's team
-  // view: every department (non-personal) workspace's reports and members,
-  // company-wide -- same pattern as the Employees, Team Today and Dashboard
-  // pages. Admin (the other canViewTeam role) stays scoped to the active
-  // workspace, unchanged.
-  const isCompanyWideReader = isSuperAdmin || isOperationalManager;
-  const departmentWorkspaceIds = isCompanyWideReader ? departmentWorkspacesOf(await getMyWorkspaces()).map((w) => w.id) : [];
+  // Team Updates / "Organisation updates" is Super Admin only (055, security
+  // correction): morning/evening reports are personal, so Admin and
+  // Operational Manager never reach any of the branches below -- canViewTeam
+  // (session.permissions.viewTeamReports) is false for both, same as
+  // Individual. isSuperAdmin replaces the old isCompanyWideReader/
+  // isOperationalManager company-wide reader throughout this file.
+  const departmentWorkspaceIds = isSuperAdmin ? departmentWorkspacesOf(await getMyWorkspaces()).map((w) => w.id) : [];
 
   // Full history of the caller's own reports, one month at a time. RLS allows
   // reading one's own reports; the query is also pinned to the caller and the
@@ -150,14 +149,14 @@ export default async function ReportsPage({ searchParams }: PageProps<"/reports"
           .order("report_date", { ascending: false }).limit(10)
       : Promise.resolve({ data: [] as unknown[], error: null }),
     canViewTeam
-      ? isCompanyWideReader
+      ? isSuperAdmin
         ? supabase.from("daily_reports").select(SELECT).in("workspace_id", departmentWorkspaceIds).eq("report_date", date)
         : supabase.from("daily_reports").select(SELECT).eq("workspace_id", workspace.id).eq("report_date", date)
       : Promise.resolve({ data: [] as unknown[], error: null }),
     canSubmit
       ? summarizeDay(workspace.id, userId, today, workspace.timezone)
       : Promise.resolve({ completed: [], notCompleted: [], blocked: [] }),
-    canViewTeam ? (isCompanyWideReader ? getCompanyWideMembers() : getWorkspaceMembers(workspace.id)) : Promise.resolve([]),
+    canViewTeam ? (isSuperAdmin ? getCompanyWideMembers() : getWorkspaceMembers(workspace.id)) : Promise.resolve([]),
     // One employee's own tasks, scoped by assignee (RLS still applies) -- not the
     // whole workspace's task list -- for the compact task summary shown when a
     // single employee is selected (dashboard employee-row click-through).
@@ -210,7 +209,7 @@ export default async function ReportsPage({ searchParams }: PageProps<"/reports"
   // Deactivated / former members are listed when they have a report for the
   // date. For a company-wide viewer that means an actual submission: rows
   // created by the automatic morning snapshot alone do not count.
-  const rosterReportIds = isCompanyWideReader ? teamReports.filter(hasSubmission).map((r) => r.user_id) : reportsBy.keys();
+  const rosterReportIds = isSuperAdmin ? teamReports.filter(hasSubmission).map((r) => r.user_id) : reportsBy.keys();
   const rosterEntries = buildReportRoster(members, rosterReportIds, {
     userId,
     role: session.profile.role,
@@ -238,7 +237,7 @@ export default async function ReportsPage({ searchParams }: PageProps<"/reports"
   })
     // Super admins do not submit reports, so a company-wide viewer (who sees
     // every role, not just Admins/Individuals) does not list them.
-    .filter((m) => !isCompanyWideReader || m.role !== "SUPER_ADMIN");
+    .filter((m) => !isSuperAdmin || m.role !== "SUPER_ADMIN");
   const departments = [...new Set(roster.map((m) => m.team).filter((t): t is string => Boolean(t)))].sort();
   // Date, department, employee and role define who is in scope (and the
   // totals); the submission filter then only narrows the list shown.
@@ -259,7 +258,7 @@ export default async function ReportsPage({ searchParams }: PageProps<"/reports"
       return true;
     });
   // A company-wide viewer can read every task across departments, so an unresolvable id means a deleted task.
-  const taskLabel = (id: string) => reportTaskLabel(id, titleOf, isCompanyWideReader);
+  const taskLabel = (id: string) => reportTaskLabel(id, titleOf, isSuperAdmin);
   const morningCount = rows.filter((r) => r.report?.morning_submitted_at).length;
   const eveningCount = rows.filter((r) => r.report?.evening_submitted_at).length;
 
@@ -370,7 +369,8 @@ export default async function ReportsPage({ searchParams }: PageProps<"/reports"
         <div className={cn("grid gap-4", canSubmit && "mt-6")}>
           <div className="flex flex-wrap items-end justify-between gap-3">
             <div>
-              <h2 className="text-lg font-semibold">{isSuperAdmin ? "Organisation updates" : "Team updates"}</h2>
+              {/* canViewTeam is Super Admin only (055); the Admin/Operational Manager "Team updates" branch no longer exists. */}
+              <h2 className="text-lg font-semibold">Organisation updates</h2>
               <p className="text-sm text-muted-foreground">
                 {formatDate(date)} · {rows.length} employee{rows.length === 1 ? "" : "s"} · morning plans {morningCount} · evening reports {eveningCount}
               </p>
@@ -544,7 +544,7 @@ export default async function ReportsPage({ searchParams }: PageProps<"/reports"
         </div>
       ) : (
         <p className="mt-6 text-sm text-muted-foreground">
-          Your reports are visible to admins in this workspace. <Link href="/tasks" className="underline">View your tasks</Link>
+          Your morning and evening reports are private to you and Super Admin. <Link href="/tasks" className="underline">View your tasks</Link>
         </p>
       )}
     </>

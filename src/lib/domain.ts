@@ -7,6 +7,8 @@ export type TaskStatus = Enums["task_status"];
 export type Priority = Enums["priority_level"];
 export type TaskType = Enums["task_type"];
 export type ProjectStatus = Enums["project_status"];
+export type RecurrenceType = Enums["recurrence_type"];
+export type RecurringScheduleStatus = Enums["recurring_schedule_status"];
 
 export const TASK_STATUSES: readonly TaskStatus[] = [
   "TODO",
@@ -122,6 +124,24 @@ export const PROJECT_STATUS_STYLES: Record<ProjectStatus, string> = {
   ARCHIVED: "bg-zinc-100 text-zinc-500 ring-zinc-200",
 };
 
+export const RECURRENCE_TYPES: readonly RecurrenceType[] = ["ONE_TIME", "DAILY", "WEEKDAYS", "WEEKLY", "CUSTOM_WEEKDAYS"];
+
+export const RECURRENCE_TYPE_LABELS: Record<RecurrenceType, string> = {
+  ONE_TIME: "One-time",
+  DAILY: "Daily",
+  WEEKDAYS: "Weekdays (Mon-Fri)",
+  WEEKLY: "Weekly",
+  CUSTOM_WEEKDAYS: "Custom weekdays",
+};
+
+export const RECURRING_SCHEDULE_STATUSES: readonly RecurringScheduleStatus[] = ["ACTIVE", "PAUSED", "STOPPED"];
+
+export const RECURRING_SCHEDULE_STATUS_LABELS: Record<RecurringScheduleStatus, string> = {
+  ACTIVE: "Active",
+  PAUSED: "Paused",
+  STOPPED: "Stopped",
+};
+
 export function isTaskStatus(value: unknown): value is TaskStatus {
   return typeof value === "string" && (TASK_STATUSES as readonly string[]).includes(value);
 }
@@ -133,6 +153,12 @@ export function isTaskType(value: unknown): value is TaskType {
 }
 export function isProjectStatus(value: unknown): value is ProjectStatus {
   return typeof value === "string" && (PROJECT_STATUSES as readonly string[]).includes(value);
+}
+export function isRecurrenceType(value: unknown): value is RecurrenceType {
+  return typeof value === "string" && (RECURRENCE_TYPES as readonly string[]).includes(value);
+}
+export function isRecurringScheduleStatus(value: unknown): value is RecurringScheduleStatus {
+  return typeof value === "string" && (RECURRING_SCHEDULE_STATUSES as readonly string[]).includes(value);
 }
 
 /** Business timezone: all "today", overdue and carry-forward logic uses it. */

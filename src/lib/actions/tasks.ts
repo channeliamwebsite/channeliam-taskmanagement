@@ -20,6 +20,8 @@ import {
   isUuid,
   ok,
   parseDate,
+  resolveDefaultProjectId,
+  validateAssignees,
   type ActionResult,
 } from "./shared";
 
@@ -98,14 +100,6 @@ function validateFields(input: Omit<TaskInput, "projectId">): ActionResult<Valid
   });
 }
 
-function validateAssignees(ids: unknown, primary: unknown): ActionResult<{ ids: string[]; primary: string | null }> {
-  const list = Array.isArray(ids) ? [...new Set(ids)] : [];
-  if (!list.every(isUuid)) return fail("Invalid assignee.");
-  if (list.length > 50) return fail("Too many assignees.");
-  const primaryId = primary && isUuid(primary) && list.includes(primary) ? primary : (list[0] ?? null);
-  return ok({ ids: list as string[], primary: primaryId });
-}
-
 /**
  * Creates a task and its assignees atomically (public.create_task runs as the
  * caller, so RLS and triggers still decide). Without a project, the task goes
@@ -159,15 +153,9 @@ export async function createTask(input: TaskInput): Promise<ActionResult<{ id: s
   }
   if (projectId === null) {
     if (!isUuid(input.workspaceId)) return fail("Choose a workspace.");
-    const { data: general, error: generalError } = await supabase
-      .from("projects")
-      .select("id")
-      .eq("workspace_id", input.workspaceId!)
-      .eq("is_default", true)
-      .maybeSingle();
-    if (generalError) return fail(dbError(generalError));
-    if (!general) return fail("This workspace has no General project yet. Ask a super admin.");
-    projectId = general.id;
+    const general = await resolveDefaultProjectId(supabase, input.workspaceId);
+    if (!general.ok) return general;
+    projectId = general.data.id;
   }
 
   const { data: taskId, error } = await supabase.rpc("create_task", {

@@ -6,7 +6,7 @@ import { useMemo, useState } from "react";
 
 import { PriorityBadge } from "@/components/app/badges";
 import { AvatarStack } from "@/components/app/user-avatar";
-import { formatDate, isOverdue, type Priority, type TaskStatus } from "@/lib/domain";
+import { formatDate, formatDateTime, isOverdue, type Priority, type TaskStatus } from "@/lib/domain";
 import { cn } from "@/lib/utils";
 
 import { ScheduleInput } from "./schedule-input";
@@ -19,6 +19,9 @@ export type TaskRow = {
   priority: Priority;
   scheduledDate?: string | null;
   dueDate: string | null;
+  /** Recurring occurrences only (migration 054): time-of-day paired with scheduledDate, and the hour-precision instant dueDate was derived from. Undefined for a manually-created task. */
+  scheduledTime?: string | null;
+  dueAt?: string | null;
   progress: number;
   parentTaskId: string | null;
   projectName: string | null;
@@ -171,14 +174,15 @@ export function TaskList({
             ) : (
               <span className="text-xs text-muted-foreground">{node.scheduledDate ? formatDate(node.scheduledDate) : "—"}</span>
             )}
+            {node.scheduledTime ? <span className="text-xs text-muted-foreground">{node.scheduledTime.slice(0, 5)}</span> : null}
             <span className={cn("text-xs xl:hidden", overdue ? "font-medium text-red-600" : "text-muted-foreground")}>
-              {node.dueDate ? `Due ${formatDate(node.dueDate)}` : ""}
+              {node.dueAt ? `Due ${formatDateTime(node.dueAt)}` : node.dueDate ? `Due ${formatDate(node.dueDate)}` : ""}
             </span>
           </div>
 
           {/* Due */}
           <div className={cn("hidden text-xs xl:block", overdue ? "font-medium text-red-600" : "text-muted-foreground")}>
-            {node.dueDate ? formatDate(node.dueDate) : "—"}
+            {node.dueAt ? formatDateTime(node.dueAt) : node.dueDate ? formatDate(node.dueDate) : "—"}
           </div>
         </div>
         {node.children.length && !isCollapsed ? (

@@ -69,11 +69,14 @@ export function getPermissions(role: UserRole) {
     assignTasks: managesWork,
     // /team (employee administration) stays Admin+Super Admin only --
     // organisation-structure rights Operational Manager is deliberately
-    // excluded from. viewTeamReports (Daily Updates) is company-wide
-    // monitoring, not organisation-structure, so Operational Manager gets it
-    // too -- same read scope as its task/project/client access.
+    // excluded from. viewTeamReports (Daily Updates) is Super Admin only
+    // (055, security correction): morning/evening reports are personal:
+    // Admin and Operational Manager submit their own and see their own
+    // history, same as Individual, but never another employee's or another
+    // Admin's report -- RLS (055) is the real boundary; this flag only
+    // decides what the /reports page renders.
     viewTeam: isAdmin || isSuperAdmin,
-    viewTeamReports: isAdmin || isSuperAdmin || isOperationalManager,
+    viewTeamReports: isSuperAdmin,
     // Projects: admins additionally need the per-workspace
     // `can_create_projects` flag, which the database enforces. Operational
     // Manager's project creation is unrestricted at the database layer.

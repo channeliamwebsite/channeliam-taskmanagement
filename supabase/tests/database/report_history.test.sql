@@ -86,7 +86,7 @@ set local request.jwt.claims to '{"sub":"c7000000-0000-4000-8000-000000000003","
 select is((select count(*)::int from public.daily_reports where workspace_id = 'c8000000-0000-4000-8000-000000000001'),
   0, 'an admin of another workspace cannot read this workspace''s reports');
 select is((select count(*)::int from public.daily_reports where workspace_id = 'c8000000-0000-4000-8000-000000000002'),
-  1, 'the admin reads their own workspace''s report (existing rule unchanged)');
+  0, 'the admin cannot read an employee''s report even in their own workspace (055)');
 select throws_ok($$
   update public.daily_reports set accomplishments = 'admin edit' where workspace_id = 'c8000000-0000-4000-8000-000000000002'
 $$, '42501', null, 'the admin cannot edit reports either');

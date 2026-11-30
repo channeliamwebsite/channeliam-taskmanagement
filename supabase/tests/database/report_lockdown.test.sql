@@ -66,8 +66,8 @@ $$, '42501', null, 'admins cannot edit an employee''s report');
 select throws_ok($$
   delete from public.daily_reports where id = '7a000000-0000-4000-8000-000000000001'
 $$, '42501', null, 'admins cannot delete an employee''s report');
-select is((select count(*)::int from public.daily_reports where workspace_id = '6f000000-0000-4000-8000-000000000001'), 2,
-  'admin still reads the workspace''s reports');
+select is((select count(*)::int from public.daily_reports where workspace_id = '6f000000-0000-4000-8000-000000000001'), 0,
+  'admin can no longer read another employee''s reports (055)');
 set local request.jwt.claims to '{"sub":"5e000000-0000-4000-8000-000000000003","role":"authenticated"}';
 select is((select count(*)::int from public.daily_reports where workspace_id = '6f000000-0000-4000-8000-000000000001'), 2,
   'super admin still reads the workspace''s reports');

@@ -110,6 +110,7 @@ export function dbError(error: PostgrestError | null, fallback = "Something went
 export const NOT_PERMITTED = "You don't have permission to do that, or the item no longer exists.";
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+const TIME_RE = /^([01]\d|2[0-3]):([0-5]\d)(:([0-5]\d))?$/;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export function isUuid(value: unknown): value is string {
@@ -124,8 +125,41 @@ export function parseDate(value: unknown): string | null | undefined {
   return Number.isNaN(d.getTime()) ? undefined : value;
 }
 
+/** "HH:MM" or "HH:MM:SS", 24-hour. Invalid -> undefined (caller reports an error); this one has no "empty means null" case -- callers that need time-of-day always require it. */
+export function parseTime(value: unknown): string | undefined {
+  if (typeof value !== "string" || !TIME_RE.test(value)) return undefined;
+  return value.length === 5 ? `${value}:00` : value;
+}
+
 export function cleanText(value: unknown, max: number): string | null {
   if (typeof value !== "string") return null;
   const trimmed = value.trim();
   return trimmed ? trimmed.slice(0, max) : null;
+}
+
+/**
+ * Shared by tasks.ts's createTask and recurring-schedules.ts's
+ * createRecurringSchedule: one or more valid, deduplicated assignees, a
+ * primary among them. Lives here (not in tasks.ts, a "use server" module)
+ * because every export of a "use server" file must itself be an async
+ * server action -- this one is a plain synchronous helper, never called
+ * directly from the client.
+ */
+export function validateAssignees(ids: unknown, primary: unknown): ActionResult<{ ids: string[]; primary: string | null }> {
+  const list = Array.isArray(ids) ? [...new Set(ids)] : [];
+  if (!list.every(isUuid)) return fail("Invalid assignee.");
+  if (list.length > 50) return fail("Too many assignees.");
+  const primaryId = primary && isUuid(primary) && list.includes(primary) ? primary : (list[0] ?? null);
+  return ok({ ids: list as string[], primary: primaryId });
+}
+
+/** Shared by tasks.ts and recurring-schedules.ts: the workspace's default "General" project, same rule createTask uses when no project is given. */
+export async function resolveDefaultProjectId(
+  supabase: Awaited<ReturnType<typeof createClient>>,
+  workspaceId: string,
+): Promise<ActionResult<{ id: string }>> {
+  const { data: general, error } = await supabase.from("projects").select("id").eq("workspace_id", workspaceId).eq("is_default", true).maybeSingle();
+  if (error) return fail(dbError(error));
+  if (!general) return fail("This workspace has no General project yet. Ask a super admin.");
+  return ok(general);
 }

@@ -1308,6 +1308,92 @@ export type Database = {
           },
         ]
       }
+      recurring_schedules: {
+        Row: {
+          assignee_ids: string[]
+          created_at: string
+          created_by: string
+          days_of_week: number[] | null
+          description: string | null
+          end_date: string | null
+          id: string
+          primary_assignee_id: string | null
+          priority: Database["public"]["Enums"]["priority_level"]
+          project_id: string
+          recurrence_type: Database["public"]["Enums"]["recurrence_type"]
+          scheduled_time: string
+          start_date: string
+          status: Database["public"]["Enums"]["recurring_schedule_status"]
+          task_type: Database["public"]["Enums"]["task_type"]
+          title: string
+          updated_at: string
+          workspace_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          assignee_ids: string[]
+          created_at?: string
+          created_by: string
+          days_of_week?: number[] | null
+          description?: string | null
+          end_date?: string | null
+          id?: string
+          primary_assignee_id?: string | null
+          priority?: Database["public"]["Enums"]["priority_level"]
+          project_id: string
+          recurrence_type: Database["public"]["Enums"]["recurrence_type"]
+          scheduled_time: string
+          start_date: string
+          status?: Database["public"]["Enums"]["recurring_schedule_status"]
+          task_type?: Database["public"]["Enums"]["task_type"]
+          title: string
+          updated_at?: string
+          workspace_id: string
+        }
+        Update: {
+          assignee_ids?: string[]
+          created_at?: string
+          created_by?: string
+          days_of_week?: number[] | null
+          description?: string | null
+          end_date?: string | null
+          id?: string
+          primary_assignee_id?: string | null
+          priority?: Database["public"]["Enums"]["priority_level"]
+          project_id?: string
+          recurrence_type?: Database["public"]["Enums"]["recurrence_type"]
+          scheduled_time?: string
+          start_date?: string
+          status?: Database["public"]["Enums"]["recurring_schedule_status"]
+          task_type?: Database["public"]["Enums"]["task_type"]
+          title?: string
+          updated_at?: string
+          workspace_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "recurring_schedules_created_by_fkey"
+            columns: ["created_by"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "recurring_schedules_project_id_fkey"
+            columns: ["project_id"]
+            isOneToOne: false
+            referencedRelation: "projects"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "recurring_schedules_workspace_id_fkey"
+            columns: ["workspace_id"]
+            isOneToOne: false
+            referencedRelation: "workspaces"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       task_assignees: {
         Row: {
           assigned_at: string
@@ -1497,14 +1583,18 @@ export type Database = {
           created_at: string
           created_by: string | null
           description: string | null
+          due_at: string | null
           due_date: string | null
           estimated_hours: number | null
           id: string
+          occurrence_date: string | null
           parent_task_id: string | null
           priority: Database["public"]["Enums"]["priority_level"]
           progress: number
           project_id: string
+          recurring_schedule_id: string | null
           scheduled_date: string | null
+          scheduled_time: string | null
           start_date: string | null
           status: Database["public"]["Enums"]["task_status"]
           task_type: Database["public"]["Enums"]["task_type"]
@@ -1519,14 +1609,18 @@ export type Database = {
           created_at?: string
           created_by?: string | null
           description?: string | null
+          due_at?: string | null
           due_date?: string | null
           estimated_hours?: number | null
           id?: string
+          occurrence_date?: string | null
           parent_task_id?: string | null
           priority?: Database["public"]["Enums"]["priority_level"]
           progress?: number
           project_id: string
+          recurring_schedule_id?: string | null
           scheduled_date?: string | null
+          scheduled_time?: string | null
           start_date?: string | null
           status?: Database["public"]["Enums"]["task_status"]
           task_type?: Database["public"]["Enums"]["task_type"]
@@ -1540,14 +1634,18 @@ export type Database = {
           created_at?: string
           created_by?: string | null
           description?: string | null
+          due_at?: string | null
           due_date?: string | null
           estimated_hours?: number | null
           id?: string
+          occurrence_date?: string | null
           parent_task_id?: string | null
           priority?: Database["public"]["Enums"]["priority_level"]
           progress?: number
           project_id?: string
+          recurring_schedule_id?: string | null
           scheduled_date?: string | null
+          scheduled_time?: string | null
           start_date?: string | null
           status?: Database["public"]["Enums"]["task_status"]
           task_type?: Database["public"]["Enums"]["task_type"]
@@ -1575,6 +1673,13 @@ export type Database = {
             columns: ["project_id"]
             isOneToOne: false
             referencedRelation: "projects"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "tasks_recurring_schedule_id_fkey"
+            columns: ["recurring_schedule_id"]
+            isOneToOne: false
+            referencedRelation: "recurring_schedules"
             referencedColumns: ["id"]
           },
           {
@@ -1987,6 +2092,13 @@ export type Database = {
         | "ON_HOLD"
         | "COMPLETED"
         | "ARCHIVED"
+      recurrence_type:
+        | "ONE_TIME"
+        | "DAILY"
+        | "WEEKDAYS"
+        | "WEEKLY"
+        | "CUSTOM_WEEKDAYS"
+      recurring_schedule_status: "ACTIVE" | "PAUSED" | "STOPPED"
       task_status:
         | "TODO"
         | "IN_PROGRESS"
@@ -2201,6 +2313,14 @@ export const Constants = {
         "COMPLETED",
         "ARCHIVED",
       ],
+      recurrence_type: [
+        "ONE_TIME",
+        "DAILY",
+        "WEEKDAYS",
+        "WEEKLY",
+        "CUSTOM_WEEKDAYS",
+      ],
+      recurring_schedule_status: ["ACTIVE", "PAUSED", "STOPPED"],
       task_status: [
         "TODO",
         "IN_PROGRESS",

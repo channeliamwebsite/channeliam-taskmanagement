@@ -195,7 +195,7 @@ export default async function TaskPage({ params }: PageProps<"/tasks/[taskId]">)
                 <dt className="text-muted-foreground">Priority target</dt>
                 <dd
                   className={targetInfo.missed ? "font-medium text-red-600" : undefined}
-                  title={`${PRIORITY_LABELS[task.priority]}: within ${formatTargetHours(task.priority)} of assignment`}
+                  title={`${PRIORITY_LABELS[task.priority]}: within ${formatTargetHours(task.priority)} of ${task.startDate ? "the scheduled start date" : "assignment"}`}
                 >
                   {formatDateTime(targetInfo.target?.toISOString())}
                   {targetInfo.missed ? " (missed)" : ""}

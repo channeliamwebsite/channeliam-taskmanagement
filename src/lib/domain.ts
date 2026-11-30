@@ -229,13 +229,43 @@ export function formatDateTime(value: string | null | undefined, timeZone: strin
   });
 }
 
-/** Priority response targets, measured from assignment time. P1→P4 = URGENT→LOW. */
+/**
+ * The instant 00:00:00 of a YYYY-MM-DD date falls at in a given IANA
+ * timezone, as a UTC Date. Needed because a date-only string has no time
+ * component of its own: "December 2" only means a specific instant once you
+ * pick which timezone's midnight it refers to (the business timezone, IST,
+ * by default -- never the server's or the browser's local zone, and never a
+ * naive UTC-midnight read of the string, which silently drifts by the
+ * zone's offset).
+ */
+export function startOfDayInTimeZone(dateISO: string, timeZone: string = BUSINESS_TIMEZONE): Date | null {
+  const naiveUtc = new Date(`${dateISO}T00:00:00Z`);
+  if (Number.isNaN(naiveUtc.getTime())) return null;
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hourCycle: "h23",
+  }).formatToParts(naiveUtc);
+  const get = (type: string) => Number(parts.find((p) => p.type === type)!.value);
+  // The wall-clock time `naiveUtc` reads as in `timeZone` tells us that
+  // zone's current offset from UTC; subtracting it from the naive instant
+  // yields the true UTC instant for that date's midnight in `timeZone`.
+  const asIfUtc = Date.UTC(get("year"), get("month") - 1, get("day"), get("hour"), get("minute"), get("second"));
+  return new Date(naiveUtc.getTime() - (asIfUtc - naiveUtc.getTime()));
+}
+
+/** Priority response targets, measured from the task's scheduled start date (business timezone), falling back to assignment time. P1→P4 = URGENT→LOW. */
 export const PRIORITY_TARGET_HOURS: Record<Priority, number> = { URGENT: 2, HIGH: 6, MEDIUM: 48, LOW: 120 };
 
-/** Target completion time: assignment time + the priority's target hours. */
-export function priorityTarget(assignedAt: string | Date | null | undefined, priority: Priority): Date | null {
-  if (!assignedAt) return null;
-  const start = new Date(assignedAt);
+/** Target completion time: the anchor instant + the priority's target hours. */
+export function priorityTarget(anchor: string | Date | null | undefined, priority: Priority): Date | null {
+  if (!anchor) return null;
+  const start = new Date(anchor);
   if (Number.isNaN(start.getTime())) return null;
   return new Date(start.getTime() + PRIORITY_TARGET_HOURS[priority] * 3_600_000);
 }

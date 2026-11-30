@@ -24,6 +24,7 @@ import {
   formatDateTime,
   formatTargetHours,
   priorityTarget,
+  startOfDayInTimeZone,
   todayISO,
   type Priority,
   type RecurrenceType,
@@ -430,9 +431,11 @@ export function TaskFormDialog(props: Props) {
       <Input id="task-start" type="date" value={values.startDate} onChange={(e) => set("startDate", e.target.value)} className="h-9" />
     </div>
   );
-  // Priority target from "now" (the assignment time is recorded by the
-  // database when the task is created). Informational; never overwrites the due date.
-  const target = isCreate ? priorityTarget(new Date(), values.priority) : null;
+  // Priority target anchored on the scheduled start date (start of that day)
+  // -- recalculates live as the start date or priority changes. Falls back
+  // to "now" when no start date is set yet (existing behaviour, unchanged).
+  // Informational; never overwrites the due date.
+  const target = isCreate ? priorityTarget(values.startDate ? startOfDayInTimeZone(values.startDate) : new Date(), values.priority) : null;
   const targetDate = target ? todayISO(target) : null;
   const departments = [
     ...new Set([...TEAM_OPTIONS, ...props.members.map((m) => m.team).filter((t): t is string => Boolean(t))]),
@@ -624,8 +627,10 @@ export function TaskFormDialog(props: Props) {
               {target ? (
                 <p className="-mt-1.5 flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground">
                   <span>
-                    {PRIORITY_LABELS[values.priority]} target: within {formatTargetHours(values.priority)} — by{" "}
-                    <span className="font-medium text-foreground">{formatDateTime(target.toISOString())} IST</span> if assigned now.
+                    {PRIORITY_LABELS[values.priority]} target: within {formatTargetHours(values.priority)} of{" "}
+                    {values.startDate ? "the scheduled start date" : "assignment"} — by{" "}
+                    <span className="font-medium text-foreground">{formatDateTime(target.toISOString())} IST</span>
+                    {values.startDate ? "." : " if assigned now."}
                   </span>
                   {targetDate && values.dueDate !== targetDate ? (
                     <button type="button" className="underline hover:text-foreground" onClick={() => set("dueDate", targetDate)}>

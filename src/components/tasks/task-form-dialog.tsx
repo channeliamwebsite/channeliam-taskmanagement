@@ -12,9 +12,12 @@ import { Label } from "@/components/ui/label";
 import { NativeSelect } from "@/components/ui/native-select";
 import { Textarea } from "@/components/ui/textarea";
 import { createTask, getParentTaskOptions, updateTask } from "@/lib/actions/tasks";
+import { createRecurringSchedule } from "@/lib/actions/recurring-schedules";
 import {
   PRIORITIES,
   PRIORITY_LABELS,
+  RECURRENCE_TYPES,
+  RECURRENCE_TYPE_LABELS,
   TASK_STATUSES,
   TASK_STATUS_LABELS,
   TEAM_OPTIONS,
@@ -23,6 +26,7 @@ import {
   priorityTarget,
   todayISO,
   type Priority,
+  type RecurrenceType,
   type TaskStatus,
   type TaskType,
 } from "@/lib/domain";
@@ -70,6 +74,8 @@ type Props = {
       parentTask?: { id: string; title: string; projectId: string } | null;
       /** Individuals: the task is always assigned to this user only. */
       selfOnly?: { userId: string } | null;
+      /** Admin/Operational Manager only (role permissions): offers the Recurrence field below, creating through the existing recurring-schedule server action instead of createTask. */
+      allowRecurring?: boolean;
     }
   | {
       mode: "edit";
@@ -93,6 +99,26 @@ const EMPTY: TaskFormValues = {
 const NO_CLIENT = "__none__";
 /** Project select value meaning "use the workspace's General project". */
 const GENERAL = "";
+
+/** "Does not repeat" plus the recurring_schedules recurrence types, minus ONE_TIME (that's just an ordinary task). */
+const REPEAT_OPTIONS = ["NONE", ...RECURRENCE_TYPES.filter((t) => t !== "ONE_TIME")] as const;
+type RepeatOption = (typeof REPEAT_OPTIONS)[number];
+const REPEAT_LABELS: Record<RepeatOption, string> = { NONE: "Does not repeat", ...RECURRENCE_TYPE_LABELS };
+const CUSTOM_DAYS: { value: number; label: string }[] = [
+  { value: 1, label: "Mon" },
+  { value: 2, label: "Tue" },
+  { value: 3, label: "Wed" },
+  { value: 4, label: "Thu" },
+  { value: 5, label: "Fri" },
+  { value: 6, label: "Sat" },
+  { value: 7, label: "Sun" },
+];
+
+/** ISO day-of-week (1=Monday..7=Sunday) of a YYYY-MM-DD date, matching the database's extract(isodow from ...). */
+function isoDayOfWeek(dateIso: string): number {
+  const jsDay = new Date(`${dateIso}T00:00:00Z`).getUTCDay(); // 0=Sunday..6=Saturday
+  return jsDay === 0 ? 7 : jsDay;
+}
 
 export function TaskFormDialog(props: Props) {
   const router = useRouter();
@@ -128,6 +154,14 @@ export function TaskFormDialog(props: Props) {
   const [created, setCreated] = useState<{ id: string; title: string } | null>(null);
   const [subtaskText, setSubtaskText] = useState("");
   const [failed, setFailed] = useState<{ title: string; error: string }[]>([]);
+  const [repeat, setRepeat] = useState<RepeatOption>("NONE");
+  const [customDays, setCustomDays] = useState<number[]>([]);
+  const [recurrenceEnd, setRecurrenceEnd] = useState("");
+  const [scheduledTime, setScheduledTime] = useState("09:00");
+  // Recurring schedules are never subtasks and have no parent/project history
+  // of their own yet; offering the field there would be misleading.
+  const canRepeat = props.mode === "create" && !props.parentTask && !selfOnly && Boolean(props.allowRecurring) && Boolean(props.workspaceId);
+  const repeating = canRepeat && repeat !== "NONE";
 
   const clientMap = new Map<string, string>();
   for (const c of (props.mode === "create" && props.clients) || []) clientMap.set(c.id, c.name);
@@ -219,10 +253,14 @@ export function TaskFormDialog(props: Props) {
     setCreated(null);
     setSubtaskText("");
     setFailed([]);
+    setRepeat("NONE");
+    setCustomDays([]);
+    setRecurrenceEnd("");
+    setScheduledTime("09:00");
   }
 
-  // Subtasks can be added when creating a main task (not when the new task is itself a subtask).
-  const subtasksAllowed = isCreate && !props.parentTask && !values.parentTaskId;
+  // Subtasks can be added when creating a main task (not when the new task is itself a subtask, and not for a recurring schedule).
+  const subtasksAllowed = isCreate && !props.parentTask && !values.parentTaskId && !repeating;
 
   function onSubmit(event: FormEvent) {
     event.preventDefault();
@@ -232,8 +270,41 @@ export function TaskFormDialog(props: Props) {
     if (values.startDate && values.dueDate && values.dueDate < values.startDate) {
       return setError("Due date cannot be before the start date.");
     }
+    if (repeating && !values.startDate) return setError("Start date is required for a recurring task.");
+    if (repeating && repeat === "CUSTOM_WEEKDAYS" && customDays.length === 0) {
+      return setError("Choose at least one day of the week.");
+    }
 
     startTransition(async () => {
+      if (repeating) {
+        // canRepeat already requires !selfOnly, so this is always an
+        // admin/operational-manager flow with an explicit assignee picker.
+        if (assignees.length === 0) return setError("Assign at least one person.");
+        // Independent task occurrences, not a second standalone task: this
+        // creates only a recurring_schedules row (migration 054's generator
+        // turns it into one task per scheduled day going forward). No
+        // createTask call happens on this branch.
+        const result = await createRecurringSchedule({
+          workspaceId: props.workspaceId!,
+          projectId: effectiveProjectId || null,
+          title: values.title,
+          description: values.description || null,
+          priority: values.priority,
+          recurrenceType: repeat as RecurrenceType,
+          daysOfWeek: repeat === "CUSTOM_WEEKDAYS" ? customDays : repeat === "WEEKLY" ? [isoDayOfWeek(values.startDate)] : null,
+          startDate: values.startDate,
+          endDate: recurrenceEnd || null,
+          scheduledTime,
+          assigneeIds: assignees,
+          primaryAssigneeId: primaryId,
+        });
+        if (!result.ok) return setError(result.error);
+        toast.success("Recurring schedule created");
+        router.refresh();
+        props.onOpenChange(false);
+        reset();
+        return;
+      }
       if (props.mode === "create") {
         if (!selfOnly && assignees.length === 0) return setError("Assign at least one person.");
         if (!created && !props.parentTask && clientChosen && !visibleProjects.some((p) => p.id === projectId)) {
@@ -490,6 +561,66 @@ export function TaskFormDialog(props: Props) {
                 {dueField}
                 {priorityField}
               </div>
+
+              {canRepeat ? (
+                <div className="grid gap-3 rounded-lg border border-border/70 p-3">
+                  <div className="grid gap-1.5">
+                    <Label htmlFor="task-repeat">Repeat task</Label>
+                    <NativeSelect id="task-repeat" value={repeat} onChange={(e) => setRepeat(e.target.value as RepeatOption)}>
+                      {REPEAT_OPTIONS.map((r) => (
+                        <option key={r} value={r}>
+                          {REPEAT_LABELS[r]}
+                        </option>
+                      ))}
+                    </NativeSelect>
+                  </div>
+                  {repeating ? (
+                    <>
+                      {repeat === "CUSTOM_WEEKDAYS" ? (
+                        <div className="grid gap-1.5">
+                          <span className="text-sm font-medium">
+                            Days of the week <span className="text-destructive">*</span>
+                          </span>
+                          <div className="flex flex-wrap gap-1.5">
+                            {CUSTOM_DAYS.map((d) => (
+                              <button
+                                key={d.value}
+                                type="button"
+                                onClick={() => setCustomDays((prev) => (prev.includes(d.value) ? prev.filter((x) => x !== d.value) : [...prev, d.value].sort()))}
+                                aria-pressed={customDays.includes(d.value)}
+                                className={cn(
+                                  "h-8 rounded-full border px-3 text-xs font-medium transition-colors",
+                                  customDays.includes(d.value)
+                                    ? "border-primary/30 bg-brand-soft text-brand-soft-foreground"
+                                    : "border-border text-muted-foreground hover:bg-accent",
+                                )}
+                              >
+                                {d.label}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      ) : null}
+                      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                        <div className="grid gap-1.5">
+                          <Label htmlFor="task-repeat-time">
+                            Scheduled time <span className="text-destructive">*</span>
+                          </Label>
+                          <Input id="task-repeat-time" type="time" value={scheduledTime} onChange={(e) => setScheduledTime(e.target.value)} className="h-9" required />
+                        </div>
+                        <div className="grid gap-1.5">
+                          <Label htmlFor="task-repeat-end">Ends <span className="text-xs text-muted-foreground">(optional)</span></Label>
+                          <Input id="task-repeat-end" type="date" value={recurrenceEnd} onChange={(e) => setRecurrenceEnd(e.target.value)} className="h-9" min={values.startDate || undefined} />
+                        </div>
+                      </div>
+                      <p className="text-xs text-muted-foreground">
+                        Creates an independent task for each scheduled day, starting from the start date above. Completing one occurrence never affects another. Subtasks and a parent task aren&apos;t available for a recurring task.
+                      </p>
+                    </>
+                  ) : null}
+                </div>
+              ) : null}
+
               {target ? (
                 <p className="-mt-1.5 flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground">
                   <span>
@@ -547,7 +678,7 @@ export function TaskFormDialog(props: Props) {
                   {showMore ? (
                     <>
                       {showClientProject ? null : clientProjectFields}
-                      {parentOptions.length ? (
+                      {parentOptions.length && !repeating ? (
                         <div className="grid gap-1.5">
                           <Label htmlFor="task-parent-create">Parent task (optional)</Label>
                           <NativeSelect id="task-parent-create" value={values.parentTaskId} onChange={(e) => set("parentTaskId", e.target.value)}>
@@ -560,10 +691,12 @@ export function TaskFormDialog(props: Props) {
                           </NativeSelect>
                         </div>
                       ) : null}
-                      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                        {statusField}
-                        {scheduledField}
-                      </div>
+                      {repeating ? null : (
+                        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                          {statusField}
+                          {scheduledField}
+                        </div>
+                      )}
                     </>
                   ) : null}
                 </div>
@@ -601,7 +734,7 @@ export function TaskFormDialog(props: Props) {
             </Button>
             <Button type="submit" disabled={pending}>
               {pending ? <Loader2 className="animate-spin" aria-hidden="true" /> : null}
-              {isCreate ? (created ? "Create remaining subtasks" : "Create task") : "Save changes"}
+              {isCreate ? (repeating ? "Create recurring schedule" : created ? "Create remaining subtasks" : "Create task") : "Save changes"}
             </Button>
           </DialogFooter>
         </form>

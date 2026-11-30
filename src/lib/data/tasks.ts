@@ -3,7 +3,7 @@ import "server-only";
 import { cache } from "react";
 
 import type { Session } from "@/lib/auth/dal";
-import { formatDateTime, priorityTarget, startOfDayInTimeZone, todayISO, type Priority, type TaskStatus, type TaskType } from "@/lib/domain";
+import { formatDateTime, priorityTarget, todayISO, type Priority, type TaskStatus, type TaskType } from "@/lib/domain";
 import { isCarriedForward as isCarriedForwardPure, taskFlags as taskFlagsPure } from "@/lib/scheduling";
 import { createClient } from "@/lib/supabase/server";
 import { canAssignTaskAs, canEditOrDeleteOwnTaskAs, canManageTaskAs } from "@/lib/task-permissions";
@@ -42,6 +42,8 @@ export type TaskSummary = {
   clientId: string | null;
   clientName: string | null;
   createdBy: string | null;
+  /** The task's original creation time -- the priority SLA clock's anchor (see priorityTargetAnchor). Immutable: never touched by editing, reassigning, or rescheduling the task. */
+  createdAt: string;
   updatedAt: string;
   /** Set by the database when the task becomes COMPLETED; null otherwise. */
   completedAt: string | null;
@@ -54,7 +56,7 @@ export type TaskSummary = {
 const TASK_SUMMARY_SELECT = `
   id, title, status, priority, task_type, start_date, scheduled_date, due_date, scheduled_time, due_at,
   recurring_schedule_id, progress,
-  parent_task_id, project_id, created_by, updated_at, completed_at,
+  parent_task_id, project_id, created_by, created_at, updated_at, completed_at,
   project:projects!tasks_project_id_fkey(name, client_id, client_name, client:clients!projects_client_id_fkey(name)),
   assignees:task_assignees!task_assignees_task_id_fkey(
     user_id, is_primary, assigned_by, assigned_at,
@@ -78,6 +80,7 @@ type TaskSummaryRow = {
   parent_task_id: string | null;
   project_id: string;
   created_by: string | null;
+  created_at: string;
   updated_at: string;
   completed_at: string | null;
   project: { name: string; client_id: string | null; client_name: string | null; client: { name: string } | null } | null;
@@ -111,6 +114,7 @@ function toSummary(row: TaskSummaryRow, counts?: Map<string, { total: number; do
     clientId: row.project?.client_id ?? null,
     clientName: row.project?.client?.name ?? row.project?.client_name ?? null,
     createdBy: row.created_by,
+    createdAt: row.created_at,
     updatedAt: row.updated_at,
     completedAt: row.completed_at,
     subtaskTotal: c.total,
@@ -335,7 +339,6 @@ export type TaskDetail = TaskSummary & {
   description: string | null;
   estimatedHours: number | null;
   actualHours: number;
-  createdAt: string;
   creatorName: string | null;
   workspaceId: string;
   parent: { id: string; title: string } | null;
@@ -350,7 +353,7 @@ export const getTask = cache(async (taskId: string, session: Session): Promise<T
   const { data, error } = await supabase
     .from("tasks")
     .select(
-      `${TASK_SUMMARY_SELECT}, description, estimated_hours, actual_hours, created_at, workspace_id,
+      `${TASK_SUMMARY_SELECT}, description, estimated_hours, actual_hours, workspace_id,
        creator:profiles!tasks_created_by_fkey(full_name, email),
        projectInfo:projects!tasks_project_id_fkey(owner_id, created_by)`,
     )
@@ -364,7 +367,6 @@ export const getTask = cache(async (taskId: string, session: Session): Promise<T
     description: string | null;
     estimated_hours: number | null;
     actual_hours: number;
-    created_at: string;
     workspace_id: string;
     creator: { full_name: string | null; email: string | null } | null;
     projectInfo: { owner_id: string | null; created_by: string | null } | null;
@@ -416,7 +418,6 @@ export const getTask = cache(async (taskId: string, session: Session): Promise<T
     description: row.description,
     estimatedHours: row.estimated_hours,
     actualHours: row.actual_hours,
-    createdAt: row.created_at,
     creatorName: row.creator?.full_name || row.creator?.email || null,
     workspaceId: row.workspace_id,
     parent: ancestors.at(-1) ?? null,
@@ -528,21 +529,19 @@ export function assignedAtOf(t: Pick<TaskSummary, "assignees">): string | null {
 }
 
 /**
- * The instant the priority SLA clock starts from: midnight of the task's
- * scheduled start date in the business timezone (IST) -- never a naive UTC
- * midnight read of the date string, which would silently shift the target by
- * IST's +5:30 offset. So the target always reflects when the work is
- * actually scheduled to begin, not when it happened to be created or
- * assigned. Falls back to the assignment time when there's no start date yet
- * (existing behaviour, unchanged) -- never "no target" just because a start
- * date hasn't been set.
+ * The instant the priority SLA clock starts from: the task's original
+ * created_at timestamp, exclusively. Deliberately never the scheduled start
+ * date, the assignment time, or anything else that can change later --
+ * created_at never changes, so this is the one anchor that's guaranteed
+ * stable no matter how many times the task is rescheduled, reassigned or
+ * edited.
  */
-export function priorityTargetAnchor(t: Pick<TaskSummary, "assignees" | "startDate">): string | Date | null {
-  return t.startDate ? startOfDayInTimeZone(t.startDate) : assignedAtOf(t);
+export function priorityTargetAnchor(t: Pick<TaskSummary, "createdAt">): string {
+  return t.createdAt;
 }
 
 /** Priority target for a task and whether it has passed (open tasks only). */
-export function priorityTargetInfo(t: Pick<TaskSummary, "assignees" | "priority" | "status" | "startDate">) {
+export function priorityTargetInfo(t: Pick<TaskSummary, "priority" | "status" | "createdAt">) {
   const target = priorityTarget(priorityTargetAnchor(t), t.priority);
   const open = t.status !== "COMPLETED" && t.status !== "CANCELLED";
   return { target, missed: Boolean(target) && open && target!.getTime() < Date.now() };
@@ -550,9 +549,10 @@ export function priorityTargetInfo(t: Pick<TaskSummary, "assignees" | "priority"
 
 export function taskFlags(t: TaskSummary, today = todayISO()) {
   const flags = taskFlagsPure(t, today);
-  // Priority target: the scheduled start date (start of day) + P1 2h / P2 6h
-  // / P3 48h / P4 120h, falling back to assignment time with no start date.
-  // Shown alongside — never instead of — the manually set due date.
+  // Priority target: original created_at + P1 2h / P2 6h / P3 48h / P4 120h.
+  // Never the scheduled start date or assignment time -- created_at is the
+  // one timestamp that can't change out from under the SLA clock. Shown
+  // alongside — never instead of — the manually set due date.
   if (t.status !== "COMPLETED" && t.status !== "CANCELLED") {
     const target = priorityTarget(priorityTargetAnchor(t), t.priority);
     if (target) {

@@ -174,7 +174,7 @@ export default async function TasksPage({ searchParams }: PageProps<"/tasks">) {
       ) : view === "board" ? (
         <TaskBoard tasks={rows} today={today} />
       ) : (
-        <TaskList tasks={rows} today={today} />
+        <TaskList tasks={rows} today={today} selectable />
       )}
       <TaskPager page={currentPage} pageCount={pageCount} total={total} />
       {external.length ? (

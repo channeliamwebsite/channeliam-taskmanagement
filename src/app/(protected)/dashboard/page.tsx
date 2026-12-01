@@ -123,22 +123,28 @@ function individualTaskScope(workspaceId: string, userId: string): Promise<TaskS
 
 /**
  * Operational Manager: the same bounded shape as individualTaskScope above
- * -- open tasks (any age) plus tasks completed very recently -- but scoped
- * company-wide (every department workspace it can see, via workspaceIds)
- * instead of one workspace, since it has no assignee filter: unlike
- * Individual's old fetch, OM's old fetch was never scoped to "my tasks"
- * either, so this preserves the exact same "every task in these workspaces"
- * breadth, just bounded by status/recency instead of by age. `workspaceIds`
- * is department workspaces only (departmentWorkspacesOf already excludes
- * every personal workspace, including the caller's own), so this can never
- * reach into another Operational Manager's private workspace. "My projects"
- * below no longer comes from this array (see assignedProjectIds /
- * listAssignedProjectIds).
+ * -- open tasks (any age) plus tasks completed very recently -- scoped to
+ * the caller's own tasks, company-wide (every department workspace it can
+ * see, via workspaceIds), not one workspace. Scoped by assigneeId (Phase 3
+ * performance work, finding #3): the only consumer of this array is
+ * IndividualDashboard below, which immediately filters it down to
+ * `tasks.filter(t => t.assignees.some(a => a.userId === me))` -- nothing
+ * else in this generic/OM branch reads company-wide task rows from here
+ * (DailySubmissionOverview/RecurringSchedulesList/DailyTasksPanel are all
+ * fed by their own separate, already-scoped fetches). Filtering by
+ * assigneeId server-side instead of fetching every department's open tasks
+ * and filtering to "mine" in JS afterward returns the exact same final set
+ * -- same counts, same visibility, same RLS -- just without pulling in every
+ * other employee's tasks first. `workspaceIds` is department workspaces only
+ * (departmentWorkspacesOf already excludes every personal workspace,
+ * including the caller's own), so this can never reach into another
+ * Operational Manager's private workspace. "My projects" below no longer
+ * comes from this array (see assignedProjectIds / listAssignedProjectIds).
  */
-function operationalManagerTaskScope(workspaceId: string, workspaceIds: string[]): Promise<TaskSummary[]> {
+function operationalManagerTaskScope(workspaceId: string, workspaceIds: string[], userId: string): Promise<TaskSummary[]> {
   return Promise.all([
-    listTasks({ workspaceId, workspaceIds, openOnly: true }),
-    listTasks({ workspaceId, workspaceIds, status: "COMPLETED", completedAfter: recentCompletedCutoff() }),
+    listTasks({ workspaceId, workspaceIds, assigneeId: userId, openOnly: true }),
+    listTasks({ workspaceId, workspaceIds, assigneeId: userId, status: "COMPLETED", completedAfter: recentCompletedCutoff() }),
   ]).then(([open, completed]) => uniqueById([...open, ...completed]));
 }
 
@@ -195,108 +201,128 @@ export default async function DashboardPage({ searchParams }: PageProps<"/dashbo
   const isDailySubmissionReader = isAdmin || isOperationalManager;
   // My Day's own helper, for the Daily Tasks panel's three disjoint ranges.
   const needsOwnOccurrences = isIndividual || isOperationalManager;
+  // Super Admin's company-wide figures depend only on things already in hand
+  // above (departmentWorkspaceIds, workspace, searchParams) -- never on the
+  // main batch's results -- so both batches are started together in one
+  // Promise.all (Phase 3 performance work, finding #1) instead of the main
+  // batch finishing before this one even starts. searchParams/range/
+  // attendanceDay are resolved up front for the same reason: nothing below
+  // needs to wait for them either.
+  const params = await searchParams;
+  const range = parseRange(params.from, params.to);
+  // Workspace-local "today" (used by the task/deadline queries below) is
+  // distinct from attendanceDay (always India time, for attendance/leave --
+  // same rule as /hr) -- kept as two separate values, exactly as before.
+  const today = workspaceToday(workspace);
+  const attendanceDay = todayISO(new Date(), BUSINESS_TIMEZONE);
   const [
-    tasks,
-    projects,
-    members,
-    team,
-    projectOptions,
-    myReport,
-    tracking,
-    canCreate,
-    clients,
-    assignedProjectIds,
-    dailyOccurrences,
-    recurringSchedules,
-    [previousOccurrences, todayOccurrences, upcomingOccurrences],
+    [
+      tasks,
+      projects,
+      members,
+      team,
+      projectOptions,
+      myReport,
+      tracking,
+      canCreate,
+      clients,
+      assignedProjectIds,
+      dailyOccurrences,
+      recurringSchedules,
+      [previousOccurrences, todayOccurrences, upcomingOccurrences],
+    ],
+    superAdminBatch,
   ] = await Promise.all([
-    // Super Admin no longer needs any task rows fetched here at all: the
-    // four company_*_task_counts RPCs (migration 053) and a dedicated bounded
-    // query for Upcoming Deadlines, both below, replace this fetch entirely.
-    // Operational Manager, Admin and Individual all fetch a bounded shape now
-    // (open + recently-completed); only the workspace scope differs between
-    // them (see the three helpers above).
+    Promise.all([
+      // Super Admin no longer needs any task rows fetched here at all: the
+      // four company_*_task_counts RPCs (migration 053) and a dedicated bounded
+      // query for Upcoming Deadlines, both below, replace this fetch entirely.
+      // Operational Manager, Admin and Individual all fetch a bounded shape now
+      // (open + recently-completed); only the workspace scope differs between
+      // them (see the three helpers above).
+      isSuperAdmin
+        ? Promise.resolve([])
+        : isOperationalManager
+          ? operationalManagerTaskScope(workspace.id, departmentWorkspaceIds, session.user.id)
+          : isAdmin
+            ? adminTaskScope(workspace.id, session.user.id)
+            : individualTaskScope(workspace.id, session.user.id),
+      isCompanyWideReader ? listProjects(workspace.id, { workspaceIds: departmentWorkspaceIds }) : listProjects(workspace.id),
+      isCompanyWideReader ? getCompanyWideMembers() : getWorkspaceMembers(workspace.id),
+      isAdmin ? loadTeamToday(session, workspace) : Promise.resolve(null),
+      // Options for the existing New task dialog (admins only).
+      isAdmin ? listProjectOptions(workspace.id) : Promise.resolve([]),
+      isIndividual ? myReportToday(workspace.id, session.user.id, workspaceToday(workspace)) : Promise.resolve(null),
+      // Automatic morning report vs. live tasks (migration 011), super admins only.
+      isSuperAdmin
+        ? Promise.all(departmentWorkspaces.map((w) => loadDailyTracking(w.id, workspaceToday(workspace)))).then((results) => {
+            const rows = results.flatMap((r) => r.rows);
+            // One daily_reports row per (user, workspace, date); an employee who
+            // belongs to more than one department workspace keeps the first
+            // workspace's report, consistent with getCompanyWideMembers()'s own
+            // "first workspace wins" rule, so a report is never attributed to a
+            // department other than the one that employee is actually shown under.
+            const seen = new Set<string>();
+            const reports = results.flatMap((r) => r.reports).filter((r) => (seen.has(r.userId) ? false : (seen.add(r.userId), true)));
+            return { rows, reports };
+          })
+        : Promise.resolve({ rows: [], reports: [] }),
+      // Add project on the admin dashboard: same rule as the Projects page; createProject and RLS enforce it again.
+      isAdmin ? canCreateProjects(workspace.id, session.user.id, session.profile.role) : Promise.resolve(false),
+      // RLS-scoped to the active workspace, so the picker lists only clients the admin can attach a project to.
+      isAdmin ? listClients(workspace.id) : Promise.resolve([]),
+      needsProjectHistory
+        ? listAssignedProjectIds(workspace.id, session.user.id, isOperationalManager ? { workspaceIds: departmentWorkspaceIds } : undefined)
+        : Promise.resolve(null),
+      isDailySubmissionReader
+        ? listTodaysOccurrences(workspace.id, isOperationalManager ? departmentWorkspaceIds : undefined, workspaceToday(workspace))
+        : Promise.resolve([]),
+      isDailySubmissionReader || isSuperAdmin
+        ? listRecurringSchedules(workspace.id, isCompanyWideReader ? departmentWorkspaceIds : undefined)
+        : Promise.resolve([]),
+      needsOwnOccurrences
+        ? Promise.all([
+            listEmployeeOccurrences(workspace.id, session.user.id, "previous", workspaceToday(workspace)),
+            listEmployeeOccurrences(workspace.id, session.user.id, "today", workspaceToday(workspace)),
+            listEmployeeOccurrences(workspace.id, session.user.id, "upcoming", workspaceToday(workspace)),
+          ])
+        : Promise.resolve([[], [], []]),
+    ]),
+    // Company-wide figures (super admins read every workspace, 025). Task
+    // status/employee/department/project figures below all come from the
+    // company_*_task_counts RPCs (migration 053), not from any task fetch.
+    // null for every other role -- never destructured outside the Super
+    // Admin branch below, so no placeholder shape is needed for them.
     isSuperAdmin
-      ? Promise.resolve([])
-      : isOperationalManager
-        ? operationalManagerTaskScope(workspace.id, departmentWorkspaceIds)
-        : isAdmin
-          ? adminTaskScope(workspace.id, session.user.id)
-          : individualTaskScope(workspace.id, session.user.id),
-    isCompanyWideReader ? listProjects(workspace.id, { workspaceIds: departmentWorkspaceIds }) : listProjects(workspace.id),
-    isCompanyWideReader ? getCompanyWideMembers() : getWorkspaceMembers(workspace.id),
-    isAdmin ? loadTeamToday(session, workspace) : Promise.resolve(null),
-    // Options for the existing New task dialog (admins only).
-    isAdmin ? listProjectOptions(workspace.id) : Promise.resolve([]),
-    isIndividual ? myReportToday(workspace.id, session.user.id, workspaceToday(workspace)) : Promise.resolve(null),
-    // Automatic morning report vs. live tasks (migration 011), super admins only.
-    isSuperAdmin
-      ? Promise.all(departmentWorkspaces.map((w) => loadDailyTracking(w.id, workspaceToday(workspace)))).then((results) => {
-          const rows = results.flatMap((r) => r.rows);
-          // One daily_reports row per (user, workspace, date); an employee who
-          // belongs to more than one department workspace keeps the first
-          // workspace's report, consistent with getCompanyWideMembers()'s own
-          // "first workspace wins" rule, so a report is never attributed to a
-          // department other than the one that employee is actually shown under.
-          const seen = new Set<string>();
-          const reports = results.flatMap((r) => r.reports).filter((r) => (seen.has(r.userId) ? false : (seen.add(r.userId), true)));
-          return { rows, reports };
-        })
-      : Promise.resolve({ rows: [], reports: [] }),
-    // Add project on the admin dashboard: same rule as the Projects page; createProject and RLS enforce it again.
-    isAdmin ? canCreateProjects(workspace.id, session.user.id, session.profile.role) : Promise.resolve(false),
-    // RLS-scoped to the active workspace, so the picker lists only clients the admin can attach a project to.
-    isAdmin ? listClients(workspace.id) : Promise.resolve([]),
-    needsProjectHistory
-      ? listAssignedProjectIds(workspace.id, session.user.id, isOperationalManager ? { workspaceIds: departmentWorkspaceIds } : undefined)
-      : Promise.resolve(null),
-    isDailySubmissionReader
-      ? listTodaysOccurrences(workspace.id, isOperationalManager ? departmentWorkspaceIds : undefined, workspaceToday(workspace))
-      : Promise.resolve([]),
-    isDailySubmissionReader || isSuperAdmin
-      ? listRecurringSchedules(workspace.id, isCompanyWideReader ? departmentWorkspaceIds : undefined)
-      : Promise.resolve([]),
-    needsOwnOccurrences
       ? Promise.all([
-          listEmployeeOccurrences(workspace.id, session.user.id, "previous", workspaceToday(workspace)),
-          listEmployeeOccurrences(workspace.id, session.user.id, "today", workspaceToday(workspace)),
-          listEmployeeOccurrences(workspace.id, session.user.id, "upcoming", workspaceToday(workspace)),
+          buildRangeReport(attendanceDay, attendanceDay),
+          // Same query as HR → Leave Applications (pending, this year).
+          listLeaveForReview("PENDING", Number(attendanceDay.slice(0, 4))),
+          // Company-wide, all-time (statusCounts never takes a range -- "All time" is the default date filter).
+          loadCompanyTaskStatusCounts(departmentWorkspaceIds, today),
+          loadCompanyEmployeeTaskCounts(departmentWorkspaceIds, today, workspace.timezone, range),
+          loadCompanyDepartmentTaskCounts(departmentWorkspaceIds, workspace.timezone, range),
+          loadCompanyProjectTaskCounts(departmentWorkspaceIds, today, workspace.timezone, range),
+          // Dedicated bounded query for Upcoming Deadlines: open, company-wide,
+          // due strictly after today through 7 days out -- independent of the
+          // performance date filter above (same rule as My Day/Individual).
+          listTasks({
+            workspaceId: workspace.id,
+            workspaceIds: departmentWorkspaceIds,
+            openOnly: true,
+            dueFrom: addDays(today, 1),
+            dueTo: addDays(today, 7),
+          }),
         ])
-      : Promise.resolve([[], [], []]),
+      : Promise.resolve(null),
   ]);
 
   const name = session.profile.fullName?.split(" ")[0] || session.profile.email || "there";
   const props = { session, workspace, tasks, projects, members, today: workspaceToday(workspace) };
 
   if (isSuperAdmin) {
-    // Company-wide figures (super admins read every workspace, 025). Task
-    // status/employee/department/project figures below all come from the
-    // company_*_task_counts RPCs (migration 053), not from any task fetch.
-    const params = await searchParams;
-    const range = parseRange(params.from, params.to);
-    // Today's attendance from the same source and rules as /hr (company-wide, India time).
-    const attendanceDay = todayISO(new Date(), BUSINESS_TIMEZONE);
     const [attendanceReport, pendingLeave, taskStatusCounts, employeeCountsRows, departmentCountsRows, projectCountsRows, upcomingDeadlines] =
-      await Promise.all([
-        buildRangeReport(attendanceDay, attendanceDay),
-        // Same query as HR → Leave Applications (pending, this year).
-        listLeaveForReview("PENDING", Number(attendanceDay.slice(0, 4))),
-        // Company-wide, all-time (statusCounts never takes a range -- "All time" is the default date filter).
-        loadCompanyTaskStatusCounts(departmentWorkspaceIds, props.today),
-        loadCompanyEmployeeTaskCounts(departmentWorkspaceIds, props.today, workspace.timezone, range),
-        loadCompanyDepartmentTaskCounts(departmentWorkspaceIds, workspace.timezone, range),
-        loadCompanyProjectTaskCounts(departmentWorkspaceIds, props.today, workspace.timezone, range),
-        // Dedicated bounded query for Upcoming Deadlines: open, company-wide,
-        // due strictly after today through 7 days out -- independent of the
-        // performance date filter above (same rule as My Day/Individual).
-        listTasks({
-          workspaceId: workspace.id,
-          workspaceIds: departmentWorkspaceIds,
-          openOnly: true,
-          dueFrom: addDays(props.today, 1),
-          dueTo: addDays(props.today, 7),
-        }),
-      ]);
+      superAdminBatch!;
     const attendance = dashboardCounts(attendanceReport.reports.filter((r) => r.employee.isActive).map((r) => r.days[0]));
     // Today's attendance status per employee, for the Employee overview table --
     // same report already fetched above for the company-wide counts, no new query.

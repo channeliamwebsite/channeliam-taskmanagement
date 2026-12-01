@@ -321,7 +321,12 @@ export async function getTaskDeletionImpact(taskId: string): Promise<ActionResul
   }
 }
 
-/** Deletes a task that has no history; tasks with history are cancelled instead (refused by migration 027). */
+/**
+ * Deletes a task and its whole subtask subtree, along with their comments,
+ * attachments and time entries (056). Refused only when the task or a
+ * descendant is named in a daily report or meeting follow-up -- those have
+ * no foreign key to a task, so cancelling is still the way to retire it then.
+ */
 export async function deleteTask(taskId: string): Promise<ActionResult> {
   const actor = await getActor();
   if (!actor.ok) return actor;
@@ -333,6 +338,66 @@ export async function deleteTask(taskId: string): Promise<ActionResult> {
 
   refresh();
   return ok();
+}
+
+/** Read-only: what deleting all of these tasks together would also remove. */
+export async function getBulkTaskDeletionImpact(taskIds: string[]): Promise<ActionResult<DeletionImpact>> {
+  const actor = await getActor();
+  if (!actor.ok) return actor;
+  const ids = [...new Set(taskIds)].filter(isUuid);
+  if (!ids.length) return fail("No tasks selected.");
+
+  const { data: tasks, error } = await actor.supabase.from("tasks").select("id, project_id").in("id", ids);
+  if (error) return fail(dbError(error));
+  if (!tasks.length) return fail(NOT_PERMITTED);
+
+  try {
+    // taskSetImpact walks one project's tree at a time; a bulk selection can
+    // span several projects, so it's called once per project and the results
+    // (each already counting that project's selected roots and their
+    // subtasks, comments, attachments, time and dependency links) are summed.
+    const byProject = new Map<string, string[]>();
+    for (const t of tasks) byProject.set(t.project_id, [...(byProject.get(t.project_id) ?? []), t.id]);
+    const impacts = await Promise.all(
+      [...byProject].map(([projectId, rootIds]) => taskSetImpact(actor.supabase, projectId, rootIds)),
+    );
+    const totals = impacts.reduce(
+      (sum, i) => ({
+        subtasks: sum.subtasks + i.subtasks,
+        comments: sum.comments + i.comments,
+        attachments: sum.attachments + i.attachments,
+        timeEntries: sum.timeEntries + i.timeEntries,
+        outsideDependencies: sum.outsideDependencies + i.outsideDependencies,
+      }),
+      { subtasks: 0, comments: 0, attachments: 0, timeEntries: 0, outsideDependencies: 0 },
+    );
+    // The selected tasks themselves, not counted by any per-project call above.
+    return ok({ tasks: tasks.length, ...totals });
+  } catch (e) {
+    console.error("Bulk task deletion impact failed", e);
+    return fail("Could not check what these tasks contain.");
+  }
+}
+
+/**
+ * Deletes every selected task (and, per task, its own subtask subtree,
+ * comments, attachments and time entries -- same rules as deleteTask). RLS
+ * silently skips any task the caller isn't allowed to delete; the whole
+ * statement is refused, deleting nothing, if any selected task or descendant
+ * is named in a daily report or meeting follow-up (same as a single delete).
+ */
+export async function bulkDeleteTasks(taskIds: string[]): Promise<ActionResult<{ deleted: number }>> {
+  const actor = await getActor();
+  if (!actor.ok) return actor;
+  const ids = [...new Set(taskIds)].filter(isUuid);
+  if (!ids.length) return fail("No tasks selected.");
+
+  const { data, error } = await actor.supabase.from("tasks").delete().in("id", ids).select("id");
+  if (error) return fail(dbError(error, "Could not delete the selected tasks."));
+  if (!data.length) return fail(NOT_PERMITTED);
+
+  refresh();
+  return ok({ deleted: data.length });
 }
 
 /**

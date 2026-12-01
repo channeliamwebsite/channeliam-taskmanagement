@@ -119,6 +119,7 @@ export default async function ProjectPage({ params, searchParams }: PageProps<"/
                 workspaceId={project.workspaceId}
                 defaultProjectId={project.id}
                 selfOnly={session.permissions.assignTasks ? null : { userId: session.user.id }}
+                allowRecurring={session.permissions.assignTasks}
               />
             ) : null}
             {canEdit ? (

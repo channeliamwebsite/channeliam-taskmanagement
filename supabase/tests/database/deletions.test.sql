@@ -129,16 +129,13 @@ select is((select count(*)::int from public.profiles where id = '8d000000-0000-4
 set local role authenticated;
 
 -- ---------------------------------------------------------------------------
--- Tasks (027): a task with history is cancelled, not deleted; a task created
--- by mistake, with no history, can still be deleted.
+-- Tasks (027/050, relaxed by 056): a task's subtasks, comments, attachments
+-- and time entries now all delete along with it; a task created by mistake,
+-- with no history, can still be deleted.
 -- ---------------------------------------------------------------------------
 set local request.jwt.claims to '{"sub":"8d000000-0000-4000-8000-000000000002","role":"authenticated"}';
-select throws_ok($$ delete from public.tasks where id = 'bd000000-0000-4000-8000-000000000001' $$,
-  '55000', null, 'a task with a subtask, comments and time cannot be deleted');
-select throws_ok($$ delete from public.tasks where id = 'bd000000-0000-4000-8000-000000000002' $$,
-  '55000', null, 'a subtask with comments and time cannot be deleted either');
-select lives_ok($$ update public.tasks set status = 'CANCELLED' where id = 'bd000000-0000-4000-8000-000000000001' $$,
-  'the task can be cancelled instead');
+select lives_ok($$ delete from public.tasks where id = 'bd000000-0000-4000-8000-000000000001' $$,
+  'a task with a subtask, comments and time can now be deleted (056)');
 insert into public.tasks (id, workspace_id, project_id, title, created_by) values
   ('bd000000-0000-4000-8000-000000000006', '9d000000-0000-4000-8000-000000000001', 'ad000000-0000-4000-8000-000000000002', 'Typo', '8d000000-0000-4000-8000-000000000002');
 select results_eq($$ delete from public.tasks where id = 'bd000000-0000-4000-8000-000000000006' returning title $$,
@@ -151,8 +148,8 @@ select is(
      (select count(*) from public.time_entries where task_id = 'bd000000-0000-4000-8000-000000000002'),
      (select count(*) from public.task_dependencies where depends_on_task_id = 'bd000000-0000-4000-8000-000000000001'),
      (select count(*) from public.tasks where id = 'bd000000-0000-4000-8000-000000000003'))),
-  '2|1|1|1|1',
-  'the refused deletion kept the task, its subtask, comments, time entries and dependency links');
+  '0|0|0|0|1',
+  'the task, its subtask, their comment, time entry and the dependency link are all gone; the dependent task K is kept');
 select is((select format('%s|%s',
     (select count(*) from public.task_comments where comment = 'on K'),
     (select count(*) from public.time_entries where task_id = 'bd000000-0000-4000-8000-000000000003'))),
@@ -170,7 +167,9 @@ select throws_ok($$ delete from public.projects where id = 'ad000000-0000-4000-8
 select is((select format('%s|%s',
     (select count(*) from public.tasks where project_id = 'ad000000-0000-4000-8000-000000000001'),
     (select count(*) from public.tasks where project_id = 'ad000000-0000-4000-8000-000000000002'))),
-  '3|2', 'every task of both projects is kept');
+  -- Doomed (ad...01) kept only 'Q': P and S were actually deleted above (056),
+  -- not cancelled -- the refused *project* delete didn't resurrect them.
+  '1|2', 'the refused project delete kept every task that still existed');
 select lives_ok($$ update public.projects set status = 'ARCHIVED' where id = 'ad000000-0000-4000-8000-000000000001' $$,
   'the project is archived instead');
 select throws_ok($$

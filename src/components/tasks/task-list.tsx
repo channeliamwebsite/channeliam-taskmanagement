@@ -1,11 +1,17 @@
 "use client";
 
-import { ChevronRight, CornerDownRight } from "lucide-react";
+import { ChevronRight, CornerDownRight, Trash2 } from "lucide-react";
 import Link from "next/link";
-import { useMemo, useState } from "react";
+import { useMemo, useState, useTransition } from "react";
+import { toast } from "sonner";
 
+import { ConfirmDialog } from "@/components/app/confirm-dialog";
+import { ImpactSummary, useDeletionImpact } from "@/components/app/deletion-impact";
 import { PriorityBadge } from "@/components/app/badges";
 import { AvatarStack } from "@/components/app/user-avatar";
+import { Button } from "@/components/ui/button";
+import { bulkDeleteTasks, getBulkTaskDeletionImpact } from "@/lib/actions/tasks";
+import { describeImpact } from "@/lib/deletion";
 import { formatDate, formatDateTime, isOverdue, type Priority, type TaskStatus } from "@/lib/domain";
 import { cn } from "@/lib/utils";
 
@@ -32,6 +38,8 @@ export type TaskRow = {
   canUpdateStatus: boolean;
   /** Optional labels such as "Carried forward" or "Overdue". */
   flags?: { label: string; tone: "red" | "amber" | "blue" }[];
+  /** Whether the viewer may delete this task (mirrors the RLS delete policy). Only used when `selectable`. */
+  canDelete?: boolean;
 };
 
 type Node = TaskRow & { children: Node[] };
@@ -61,13 +69,19 @@ export function TaskList({
   tasks,
   showProject = true,
   today,
+  /** Opt-in: checkboxes, a "select all" + delete toolbar, and a bulk-delete confirmation. Off everywhere this isn't passed, so every other page using TaskList is unchanged. */
+  selectable = false,
 }: {
   tasks: TaskRow[];
   showProject?: boolean;
   today: string;
+  selectable?: boolean;
 }) {
   const tree = useMemo(() => buildTree(tasks), [tasks]);
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [confirmOpen, setConfirmOpen] = useState(false);
+  const [pending, startTransition] = useTransition();
 
   function toggle(id: string) {
     setCollapsed((prev) => {
@@ -77,6 +91,25 @@ export function TaskList({
       return next;
     });
   }
+
+  // Only tasks the viewer may actually delete (mirrors the RLS policy) are selectable at all.
+  const deletableIds = useMemo(() => tasks.filter((t) => t.canDelete).map((t) => t.id), [tasks]);
+  const allSelected = deletableIds.length > 0 && deletableIds.every((id) => selected.has(id));
+
+  function toggleOne(id: string) {
+    setSelected((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }
+
+  function toggleAll() {
+    setSelected((prev) => (prev.size === deletableIds.length ? new Set() : new Set(deletableIds)));
+  }
+
+  const impact = useDeletionImpact(confirmOpen, () => getBulkTaskDeletionImpact([...selected]));
 
   function renderNode(node: Node, depth: number): React.ReactNode {
     const overdue = isOverdue(node.dueDate, node.status, today);
@@ -96,6 +129,19 @@ export function TaskList({
         >
           {/* Task */}
           <div className="flex min-w-0 items-center gap-1.5" style={{ paddingLeft: `${depth * 1.25}rem` }}>
+            {selectable ? (
+              node.canDelete ? (
+                <input
+                  type="checkbox"
+                  checked={selected.has(node.id)}
+                  onChange={() => toggleOne(node.id)}
+                  aria-label={`Select ${node.title}`}
+                  className="size-3.5 shrink-0 rounded accent-primary"
+                />
+              ) : (
+                <span className="size-3.5 shrink-0" />
+              )
+            ) : null}
             {node.children.length ? (
               <button
                 type="button"
@@ -194,6 +240,30 @@ export function TaskList({
 
   return (
     <div className="overflow-hidden rounded-xl border bg-card">
+      {selectable && deletableIds.length ? (
+        <div className="flex flex-wrap items-center gap-3 border-b bg-muted/20 px-3 py-2 text-xs">
+          <label className="flex items-center gap-2">
+            <input
+              type="checkbox"
+              checked={allSelected}
+              onChange={toggleAll}
+              aria-label="Select all deletable tasks"
+              className="size-3.5 shrink-0 rounded accent-primary"
+            />
+            Select all ({deletableIds.length})
+          </label>
+          {selected.size ? (
+            <span className="ml-auto flex items-center gap-2">
+              <span className="text-muted-foreground">
+                {selected.size} selected
+              </span>
+              <Button type="button" size="sm" variant="destructive" onClick={() => setConfirmOpen(true)}>
+                <Trash2 aria-hidden="true" /> Delete selected
+              </Button>
+            </span>
+          ) : null}
+        </div>
+      ) : null}
       <div
         className={cn(
           "hidden gap-x-3 border-b bg-muted/40 px-3 py-2 text-xs font-medium text-muted-foreground xl:grid",
@@ -209,6 +279,36 @@ export function TaskList({
         <span>Due</span>
       </div>
       <ul className="divide-y">{tree.map((n) => renderNode(n, 0))}</ul>
+
+      {selectable ? (
+        <ConfirmDialog
+          open={confirmOpen}
+          onOpenChange={setConfirmOpen}
+          title={`Delete ${selected.size} task${selected.size === 1 ? "" : "s"}?`}
+          description="These tasks will be permanently deleted. Assigned people are not affected. The whole action is cancelled, deleting nothing, if any selected task (or one of its subtasks) is named in a daily report or meeting follow-up."
+          pending={pending}
+          confirmDisabled={impact.status !== "ready"}
+          onConfirm={() =>
+            startTransition(async () => {
+              const ids = [...selected];
+              const result = await bulkDeleteTasks(ids);
+              if (result.ok) {
+                toast.success(`${result.data.deleted} task${result.data.deleted === 1 ? "" : "s"} deleted`);
+                setSelected(new Set());
+                setConfirmOpen(false);
+              } else {
+                toast.error(result.error);
+              }
+            })
+          }
+        >
+          <ImpactSummary
+            state={impact}
+            lines={impact.status === "ready" ? describeImpact(impact.data) : []}
+            empty="No subtasks, comments, attachments or time entries are attached."
+          />
+        </ConfirmDialog>
+      ) : null}
     </div>
   );
 }

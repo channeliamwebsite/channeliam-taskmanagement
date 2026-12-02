@@ -188,5 +188,80 @@ select is((select count(*)::int from public.tasks
     where id in ('be000000-0000-4000-8000-000000000023', 'be000000-0000-4000-8000-000000000024')),
   2, 'the parent and child remain -- permissions are unchanged by this migration');
 
+-- ---------------------------------------------------------------------------
+-- 11. Bulk deletion (one statement, several independent top-level tasks):
+-- removes a mix of comments, attachments, a time entry, multiple assignees
+-- and a dependency link together, atomically, in a single DELETE -- not just
+-- when deleting one task (or one subtree) at a time. A mixed-authorization
+-- bulk attempt (one task the caller owns, one it doesn't) deletes only the
+-- row it is actually authorized for; RLS is unaffected by batching.
+-- ---------------------------------------------------------------------------
+insert into public.tasks (id, workspace_id, project_id, title, created_by) values
+  ('be000000-0000-4000-8000-000000000025', '9e000000-0000-4000-8000-000000000001', 'ae000000-0000-4000-8000-000000000001', 'BulkM1', '8e000000-0000-4000-8000-000000000001'),
+  ('be000000-0000-4000-8000-000000000026', '9e000000-0000-4000-8000-000000000001', 'ae000000-0000-4000-8000-000000000001', 'BulkM2', '8e000000-0000-4000-8000-000000000001'),
+  ('be000000-0000-4000-8000-000000000027', '9e000000-0000-4000-8000-000000000001', 'ae000000-0000-4000-8000-000000000001', 'BulkDependent', '8e000000-0000-4000-8000-000000000001');
+
+insert into public.task_assignees (task_id, user_id, is_primary) values
+  ('be000000-0000-4000-8000-000000000025', '8e000000-0000-4000-8000-000000000001', true),
+  ('be000000-0000-4000-8000-000000000025', '8e000000-0000-4000-8000-000000000002', false);
+insert into public.task_comments (task_id, user_id, comment) values
+  ('be000000-0000-4000-8000-000000000025', '8e000000-0000-4000-8000-000000000001', 'on BulkM1');
+insert into public.task_attachments (task_id, uploaded_by, file_name, file_url) values
+  ('be000000-0000-4000-8000-000000000026', '8e000000-0000-4000-8000-000000000001', 'bulk.pdf', 'https://example.test/bulk.pdf');
+insert into public.time_entries (task_id, user_id, started_at, ended_at, duration_minutes) values
+  ('be000000-0000-4000-8000-000000000025', '8e000000-0000-4000-8000-000000000001', '2026-10-26 04:00+00', '2026-10-26 05:00+00', 60);
+insert into public.task_dependencies (task_id, depends_on_task_id) values
+  ('be000000-0000-4000-8000-000000000027', 'be000000-0000-4000-8000-000000000026');
+
+set local role authenticated;
+set local request.jwt.claims to '{"sub":"8e000000-0000-4000-8000-000000000001","role":"authenticated"}';
+
+select lives_ok($$
+  delete from public.tasks where id in ('be000000-0000-4000-8000-000000000025', 'be000000-0000-4000-8000-000000000026')
+$$, 'bulk-deleting two independent tasks (one with 2 assignees/a comment/a time entry, one with an attachment and a dependent) in one statement succeeds');
+
+select is(
+  (select format('%s|%s|%s|%s|%s|%s',
+     (select count(*)::int from public.tasks where id in ('be000000-0000-4000-8000-000000000025', 'be000000-0000-4000-8000-000000000026')),
+     (select count(*)::int from public.task_assignees where task_id = 'be000000-0000-4000-8000-000000000025'),
+     (select count(*)::int from public.task_comments where task_id = 'be000000-0000-4000-8000-000000000025'),
+     (select count(*)::int from public.task_attachments where task_id = 'be000000-0000-4000-8000-000000000026'),
+     (select count(*)::int from public.time_entries where task_id = 'be000000-0000-4000-8000-000000000025'),
+     (select count(*)::int from public.task_dependencies where depends_on_task_id = 'be000000-0000-4000-8000-000000000026'))),
+  '0|0|0|0|0|0',
+  'both tasks, both assignees, the comment, the attachment, the time entry and the dependency link are all gone in one atomic statement'
+);
+select isnt_empty(
+  $$ select 1 from public.tasks where id = 'be000000-0000-4000-8000-000000000027' $$,
+  'the task that only depended on a bulk-deleted task is kept -- just its dependency link is gone'
+);
+
+reset role;
+set local request.jwt.claims to '';
+
+-- Mixed authorization in one bulk statement.
+insert into auth.users (id, email, raw_user_meta_data) values
+  ('8e000000-0000-4000-8000-000000000003', 'other@casc.test', '{"full_name":"OTHER"}');
+update public.profiles set role = 'ADMIN' where id = '8e000000-0000-4000-8000-000000000003';
+insert into public.workspace_members (workspace_id, user_id) values
+  ('9e000000-0000-4000-8000-000000000001', '8e000000-0000-4000-8000-000000000003');
+insert into public.tasks (id, workspace_id, project_id, title, created_by) values
+  ('be000000-0000-4000-8000-000000000028', '9e000000-0000-4000-8000-000000000001', 'ae000000-0000-4000-8000-000000000001', 'BulkOwnedByOther', '8e000000-0000-4000-8000-000000000003'),
+  ('be000000-0000-4000-8000-000000000029', '9e000000-0000-4000-8000-000000000001', 'ae000000-0000-4000-8000-000000000001', 'BulkOwnedByAdm', '8e000000-0000-4000-8000-000000000001');
+
+set local role authenticated;
+set local request.jwt.claims to '{"sub":"8e000000-0000-4000-8000-000000000001","role":"authenticated"}';
+select results_eq($$
+  delete from public.tasks where id in ('be000000-0000-4000-8000-000000000028', 'be000000-0000-4000-8000-000000000029') returning id
+$$, $$ values ('be000000-0000-4000-8000-000000000029'::uuid) $$,
+  'a bulk delete naming one task adm owns and one owned by another admin removes only the one adm is authorized for');
+
+reset role;
+set local request.jwt.claims to '';
+select isnt_empty(
+  $$ select 1 from public.tasks where id = 'be000000-0000-4000-8000-000000000028' $$,
+  'the task adm was not authorized to delete remains, even though it was named in the same bulk statement'
+);
+
 select * from finish();
 rollback;

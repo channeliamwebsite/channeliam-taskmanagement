@@ -1,11 +1,14 @@
--- Recurring task occurrences (054): proves every recurrence type generates
--- the right set of independent tasks rows, the generator is idempotent and
--- never backfills before today, pause/resume/stop behave correctly without
--- ever touching an already-generated occurrence, due_at/due_date are
--- computed from each occurrence's own scheduled instant in the workspace's
--- timezone (not UTC, not the schedule's creation time), and RLS matches the
--- existing "who can create a task/project here" rule exactly. Run with:
--- npx supabase test db
+-- Recurring task occurrences (054, 057, 058): proves every recurrence type
+-- generates the right set of independent tasks rows, the generator is
+-- idempotent and never backfills before today, DAILY/WEEKDAYS generate only
+-- today's occurrence regardless of horizon (058 -- tomorrow's own cron tick
+-- handles tomorrow), due_at/due_date always equal the occurrence's own
+-- scheduled day/instant and are never shifted by priority (058), pause/
+-- resume/stop behave correctly without ever touching an already-generated
+-- occurrence, a deleted occurrence is permanently excluded from
+-- regeneration (057) under both the new one-day DAILY window and the
+-- unaffected horizon-based types, and RLS matches the existing "who can
+-- create a task/project here" rule exactly. Run with: npx supabase test db
 begin;
 create extension if not exists pgtap with schema extensions;
 select * from no_plan();
@@ -13,8 +16,9 @@ select * from no_plan();
 -- ---------------------------------------------------------------------------
 -- Fixtures. All dates are relative to current_date so the suite passes on
 -- any run date. v_mon (a temp table, one row) is the Monday on or after
--- today, giving every weekday-selection test a full clean week ahead
--- regardless of what day it actually is when the suite runs.
+-- today, giving the horizon-based recurrence types (WEEKLY/CUSTOM_WEEKDAYS/
+-- ONE_TIME) a full clean week ahead regardless of what day it actually is
+-- when the suite runs.
 -- ---------------------------------------------------------------------------
 create temporary table rto_anchor as
   select (current_date + ((8 - extract(isodow from current_date)::int) % 7))::date as mon;
@@ -30,8 +34,8 @@ update public.profiles set role = 'ADMIN' where id = 'ec300000-0000-4000-8000-00
 update public.profiles set role = 'ADMIN' where id = 'ec300000-0000-4000-8000-000000000002';
 update public.profiles set role = 'INDIVIDUAL' where id in ('ec300000-0000-4000-8000-000000000003', 'ec300000-0000-4000-8000-000000000004');
 
--- Dubai: fixed UTC+4, no DST -- the timezone-boundary assertions below need a
--- fixed, predictable offset.
+-- Dubai: fixed UTC+4, no DST -- the timezone assertions below need a fixed,
+-- predictable offset.
 insert into public.workspaces (id, name, created_by, timezone) values
   ('ec310000-0000-4000-8000-000000000001', 'RTO WS', 'ec300000-0000-4000-8000-000000000001', 'Asia/Dubai');
 -- rto-admin is added as a member automatically (add_workspace_creator).
@@ -43,17 +47,20 @@ insert into public.projects (id, workspace_id, name, created_by) values
   ('ec320000-0000-4000-8000-000000000001', 'ec310000-0000-4000-8000-000000000001', 'RTO Project', 'ec300000-0000-4000-8000-000000000001');
 
 -- ===========================================================================
--- 1. Every recurrence type, over an identical one-week window (v_mon..v_mon+6),
--- so the day-set each type selects is directly comparable.
+-- 1. Every recurrence type. DAILY and WEEKDAYS (058) generate today's
+-- occurrence only, regardless of how large a horizon is passed in; WEEKLY,
+-- CUSTOM_WEEKDAYS and ONE_TIME are unaffected and still use the identical
+-- one-week window (v_mon..v_mon+6 / v_mon+13) so their day-set selection is
+-- directly comparable.
 -- ===========================================================================
 insert into public.recurring_schedules
   (id, workspace_id, project_id, title, priority, recurrence_type, days_of_week, start_date, end_date, scheduled_time, assignee_ids, primary_assignee_id, created_by)
 values
   ('ec330000-0000-4000-8000-000000000001', 'ec310000-0000-4000-8000-000000000001', 'ec320000-0000-4000-8000-000000000001',
-   'RTO Daily', 'MEDIUM', 'DAILY', null, (select mon from rto_anchor), (select mon + 6 from rto_anchor), '09:00',
+   'RTO Daily', 'MEDIUM', 'DAILY', null, current_date, null, '09:00',
    array['ec300000-0000-4000-8000-000000000004']::uuid[], 'ec300000-0000-4000-8000-000000000004', 'ec300000-0000-4000-8000-000000000001'),
   ('ec330000-0000-4000-8000-000000000002', 'ec310000-0000-4000-8000-000000000001', 'ec320000-0000-4000-8000-000000000001',
-   'RTO Weekdays', 'MEDIUM', 'WEEKDAYS', null, (select mon from rto_anchor), (select mon + 6 from rto_anchor), '09:00',
+   'RTO Weekdays', 'MEDIUM', 'WEEKDAYS', null, current_date, null, '09:00',
    array['ec300000-0000-4000-8000-000000000004']::uuid[], 'ec300000-0000-4000-8000-000000000004', 'ec300000-0000-4000-8000-000000000001'),
   ('ec330000-0000-4000-8000-000000000003', 'ec310000-0000-4000-8000-000000000001', 'ec320000-0000-4000-8000-000000000001',
    'RTO Weekly (Wed)', 'MEDIUM', 'WEEKLY', array[3]::smallint[], (select mon from rto_anchor), (select mon + 13 from rto_anchor), '09:00',
@@ -69,14 +76,30 @@ select private.generate_recurring_task_occurrences(14);
 
 select is(
   (select count(*)::int from public.tasks where recurring_schedule_id = 'ec330000-0000-4000-8000-000000000001'),
-  7,
-  'DAILY: all 7 days of the window, weekend included'
+  1,
+  '058: DAILY generates only today''s occurrence, even with a 14-day horizon passed in'
 );
 select is(
-  (select count(*)::int from public.tasks where recurring_schedule_id = 'ec330000-0000-4000-8000-000000000002'),
-  5,
-  'WEEKDAYS: only the 5 weekdays of an identical window (weekend excluded)'
+  (select occurrence_date from public.tasks where recurring_schedule_id = 'ec330000-0000-4000-8000-000000000001'),
+  current_date,
+  'DAILY: the one occurrence generated is dated today'
 );
+select results_eq(
+  $$ select count(*)::int from public.tasks where recurring_schedule_id = 'ec330000-0000-4000-8000-000000000002' $$,
+  $$ select case when extract(isodow from current_date) between 1 and 5 then 1 else 0 end $$,
+  '058: WEEKDAYS generates only today''s occurrence (none on a weekend), even with a 14-day horizon passed in'
+);
+
+-- Re-running with a much larger horizon still never adds tomorrow's (or any
+-- future) DAILY occurrence -- the cap is independent of p_horizon_days, not
+-- just coincidentally smaller than it.
+select private.generate_recurring_task_occurrences(60);
+select is(
+  (select count(*)::int from public.tasks where recurring_schedule_id = 'ec330000-0000-4000-8000-000000000001'),
+  1,
+  '058: a 60-day horizon still generates only today''s DAILY occurrence'
+);
+
 select is(
   (select count(*)::int from public.tasks where recurring_schedule_id = 'ec330000-0000-4000-8000-000000000003'),
   2,
@@ -113,7 +136,7 @@ select is(
   (select count(*)::int from public.notifications n
      join public.tasks t on t.id = n.task_id
      where t.recurring_schedule_id = 'ec330000-0000-4000-8000-000000000001' and n.type = 'TASK_ASSIGNED'),
-  7,
+  1,
   'Existing task-assignment notification trigger fires once per generated occurrence, unchanged'
 );
 
@@ -145,7 +168,7 @@ select is(
 select is(
   (select count(*)::int from public.tasks where recurring_schedule_id = 'ec330000-0000-4000-8000-000000000011'),
   0,
-  'A schedule starting beyond the horizon generates nothing yet'
+  'A schedule starting in the future generates nothing yet'
 );
 select is(
   (select count(*)::int from public.tasks where recurring_schedule_id = 'ec330000-0000-4000-8000-000000000012' and occurrence_date < current_date),
@@ -161,14 +184,15 @@ select is(
 -- ===========================================================================
 -- 3. Duplicate prevention: running the generator again creates nothing new,
 -- for any of the schedules above (idempotent, safe to run on any schedule,
--- any number of times -- the function's own comment).
+-- any number of times -- the function's own comment). For DAILY this also
+-- means never advancing past today, no matter how large a horizon is passed.
 -- ===========================================================================
 select private.generate_recurring_task_occurrences(14);
 
 select is(
   (select count(*)::int from public.tasks where recurring_schedule_id = 'ec330000-0000-4000-8000-000000000001'),
-  7,
-  'Duplicate prevention: re-running the generator does not add a second DAILY occurrence per day'
+  1,
+  'Duplicate prevention: re-running the generator does not add a second DAILY occurrence, and does not advance past today'
 );
 select is(
   (select count(*)::int from public.tasks where recurring_schedule_id = 'ec330000-0000-4000-8000-000000000003'),
@@ -183,31 +207,29 @@ select is(
 
 -- ===========================================================================
 -- 4. Independent occurrences: completing one never completes another, even
--- from the same schedule.
+-- from the same schedule. Uses the WEEKLY schedule (horizon-based, unaffected
+-- by 058's DAILY/WEEKDAYS cap) since it has two occurrences coexisting.
 -- ===========================================================================
 update public.tasks set status = 'COMPLETED', progress = 100
-  where recurring_schedule_id = 'ec330000-0000-4000-8000-000000000002' and occurrence_date = (select mon from rto_anchor);
+  where recurring_schedule_id = 'ec330000-0000-4000-8000-000000000003' and occurrence_date = (select mon + 2 from rto_anchor);
 
 select is(
-  (select status from public.tasks where recurring_schedule_id = 'ec330000-0000-4000-8000-000000000002' and occurrence_date = (select mon from rto_anchor)),
+  (select status from public.tasks where recurring_schedule_id = 'ec330000-0000-4000-8000-000000000003' and occurrence_date = (select mon + 2 from rto_anchor)),
   'COMPLETED',
   'Completing one occurrence only changes that occurrence'
 );
 select is(
-  (select status from public.tasks where recurring_schedule_id = 'ec330000-0000-4000-8000-000000000002' and occurrence_date = (select mon + 1 from rto_anchor)),
+  (select status from public.tasks where recurring_schedule_id = 'ec330000-0000-4000-8000-000000000003' and occurrence_date = (select mon + 9 from rto_anchor)),
   'TODO',
-  'Completing Monday''s occurrence never completes Tuesday''s'
+  'Completing one Wednesday''s occurrence never completes the next Wednesday''s'
 );
 
 -- ===========================================================================
--- 5. Priority target / due-date calculation, computed from each occurrence's
--- OWN scheduled instant (never the schedule's start_date or creation time),
--- in the workspace's timezone (Asia/Dubai, UTC+4, fixed offset) -- not UTC.
--- scheduled_time 23:00 Dubai + URGENT's 2h target crosses midnight local
--- time, so due_date must land on the NEXT calendar day; a naive UTC cast of
--- the same instant would not cross a day at all (23:00 - 4h offset = 19:00
--- UTC; +2h = 21:00 UTC, same UTC day), which is exactly the bug this proves
--- is not happening.
+-- 5. due_date/due_at (058): always the occurrence's own scheduled day/
+-- instant -- never shifted by priority. scheduled_time 23:00 Dubai with
+-- URGENT (previously crossed midnight via its 2h target) is the direct
+-- regression case: due_date must now stay on the SAME calendar day as
+-- occurrence_date.
 -- ===========================================================================
 insert into public.recurring_schedules
   (id, workspace_id, project_id, title, priority, recurrence_type, start_date, end_date, scheduled_time, assignee_ids, created_by)
@@ -229,28 +251,28 @@ select private.generate_recurring_task_occurrences(7);
 
 select is(
   (select due_date from public.tasks where recurring_schedule_id = 'ec330000-0000-4000-8000-000000000020'),
-  current_date + 2,
-  'Timezone boundary: 23:00 Dubai + URGENT''s 2h crosses midnight local time -> due_date is the NEXT day'
+  current_date + 1,
+  '058 regression: URGENT at 23:00 (previously crossed midnight via its 2h target) keeps due_date on the occurrence''s own day'
 );
 select is(
   (select to_char(due_at at time zone 'Asia/Dubai', 'HH24:MI') from public.tasks where recurring_schedule_id = 'ec330000-0000-4000-8000-000000000020'),
-  '01:00',
-  'Timezone boundary: due_at, read back in the workspace''s own timezone, is 01:00 -- not a UTC-naive 23:00+2h'
+  '23:00',
+  '058: due_at equals the occurrence''s own scheduled instant exactly -- no priority-hours addition'
 );
 select is(
-  (select due_date from public.tasks where recurring_schedule_id = 'ec330000-0000-4000-8000-000000000021'),
-  current_date + 1,
-  'Priority target: HIGH = 6h from a 09:00 start does not cross a day'
+  (select due_date - occurrence_date from public.tasks where recurring_schedule_id = 'ec330000-0000-4000-8000-000000000021'),
+  0,
+  '058: HIGH no longer adds 6h to due_date -- same day as occurrence_date'
 );
 select is(
   (select due_date - occurrence_date from public.tasks where recurring_schedule_id = 'ec330000-0000-4000-8000-000000000022'),
-  2,
-  'Priority target: MEDIUM = 48h = exactly 2 days'
+  0,
+  '058: MEDIUM no longer adds 48h (2 days) to due_date -- same day as occurrence_date'
 );
 select is(
   (select due_date - occurrence_date from public.tasks where recurring_schedule_id = 'ec330000-0000-4000-8000-000000000023'),
-  5,
-  'Priority target: LOW = 120h = exactly 5 days'
+  0,
+  '058: LOW no longer adds 120h (5 days) to due_date -- same day as occurrence_date'
 );
 -- Preserved, not recalculated: an existing due_date column reader (isOverdue
 -- etc.) keeps working unchanged for a generated occurrence too.
@@ -263,7 +285,9 @@ select isnt(
 -- ===========================================================================
 -- 6. Pause / resume / stop: a PAUSED schedule generates nothing; resuming to
 -- ACTIVE picks up from today with no special bookkeeping; stopping preserves
--- every occurrence already generated, including a completed one.
+-- every occurrence already generated, including a completed one. DAILY now
+-- generates only today (058), so end_date being 2 days out no longer
+-- produces 3 occurrences up front -- just the same one, today's.
 -- ===========================================================================
 insert into public.recurring_schedules
   (id, workspace_id, project_id, title, recurrence_type, status, start_date, end_date, scheduled_time, assignee_ids, created_by)
@@ -283,8 +307,8 @@ update public.recurring_schedules set status = 'ACTIVE' where id = 'ec330000-000
 select private.generate_recurring_task_occurrences(7);
 select is(
   (select count(*)::int from public.tasks where recurring_schedule_id = 'ec330000-0000-4000-8000-000000000030'),
-  3,
-  'Resumed to ACTIVE: generation picks up immediately, no separate "resume" step needed'
+  1,
+  'Resumed to ACTIVE: generation picks up immediately -- today''s occurrence only (058)'
 );
 
 update public.tasks set status = 'COMPLETED', progress = 100
@@ -294,7 +318,7 @@ update public.recurring_schedules set status = 'STOPPED' where id = 'ec330000-00
 select private.generate_recurring_task_occurrences(7);
 select is(
   (select count(*)::int from public.tasks where recurring_schedule_id = 'ec330000-0000-4000-8000-000000000030'),
-  3,
+  1,
   'STOPPED: no new occurrences beyond what was already generated'
 );
 select is(
@@ -375,18 +399,22 @@ reset role;
 set local request.jwt.claims to '';
 
 -- ===========================================================================
--- 9. Permanent occurrence exclusion (057): deleting a generated occurrence
--- permanently excludes that date from regeneration; other dates, including
--- later ones newly in horizon, are unaffected; bulk deletion and
--- parent-cascade deletion both record an exclusion for every occurrence
--- removed; a trusted call with no signed-in user records nothing; workspace
--- teardown leaves no orphaned exclusion rows.
+-- 9. Permanent occurrence exclusion (057), horizon-based recurrence types:
+-- deleting a generated occurrence permanently excludes that date from
+-- regeneration; other dates, including later ones newly in horizon, are
+-- unaffected; bulk deletion and parent-cascade deletion both record an
+-- exclusion for every occurrence removed; a trusted call with no signed-in
+-- user records nothing; workspace teardown leaves no orphaned exclusion
+-- rows. Uses CUSTOM_WEEKDAYS (every day of the week -- functionally
+-- identical to the old DAILY fixture) since 058 leaves horizon-based types
+-- untouched; DAILY's own exclusion behaviour under its new one-day window
+-- is covered separately in section 10 below.
 -- ===========================================================================
 insert into public.recurring_schedules
-  (id, workspace_id, project_id, title, recurrence_type, start_date, end_date, scheduled_time, assignee_ids, created_by)
+  (id, workspace_id, project_id, title, recurrence_type, days_of_week, start_date, end_date, scheduled_time, assignee_ids, created_by)
 values
   ('ec330000-0000-4000-8000-000000000050', 'ec310000-0000-4000-8000-000000000001', 'ec320000-0000-4000-8000-000000000001',
-   'RTO Exclusion target', 'DAILY', current_date, null, '09:00',
+   'RTO Exclusion target (horizon-based)', 'CUSTOM_WEEKDAYS', array[1, 2, 3, 4, 5, 6, 7]::smallint[], current_date, null, '09:00',
    array['ec300000-0000-4000-8000-000000000004']::uuid[], 'ec300000-0000-4000-8000-000000000001');
 
 select private.generate_recurring_task_occurrences(7);
@@ -532,6 +560,233 @@ select is(
   (select count(*)::int from public.recurring_occurrence_exclusions where recurring_schedule_id = 'ec330000-0000-4000-8000-000000000050'),
   0,
   'Deleting the workspace cascades away the schedule and every exclusion row recorded against it -- nothing orphaned'
+);
+
+-- ===========================================================================
+-- 10. DAILY-specific exclusion check (057 + 058 interaction): under the new
+-- one-day window, deleting today's only DAILY occurrence still permanently
+-- excludes it -- the next generator run (same day) must not recreate it.
+-- Uses a fresh workspace since section 9 tore its own down above.
+-- ===========================================================================
+insert into public.workspaces (id, name, created_by, timezone) values
+  ('ec310000-0000-4000-8000-000000000002', 'RTO WS 2', 'ec300000-0000-4000-8000-000000000001', 'Asia/Dubai');
+insert into public.workspace_members (workspace_id, user_id) values
+  ('ec310000-0000-4000-8000-000000000002', 'ec300000-0000-4000-8000-000000000004');
+insert into public.projects (id, workspace_id, name, created_by) values
+  ('ec320000-0000-4000-8000-000000000002', 'ec310000-0000-4000-8000-000000000002', 'RTO Project 2', 'ec300000-0000-4000-8000-000000000001');
+insert into public.recurring_schedules
+  (id, workspace_id, project_id, title, recurrence_type, start_date, end_date, scheduled_time, assignee_ids, created_by)
+values
+  ('ec330000-0000-4000-8000-000000000060', 'ec310000-0000-4000-8000-000000000002', 'ec320000-0000-4000-8000-000000000002',
+   'RTO Daily exclusion (058)', 'DAILY', current_date, null, '09:00',
+   array['ec300000-0000-4000-8000-000000000004']::uuid[], 'ec300000-0000-4000-8000-000000000001');
+
+select private.generate_recurring_task_occurrences(7);
+select is(
+  (select count(*)::int from public.tasks where recurring_schedule_id = 'ec330000-0000-4000-8000-000000000060'),
+  1,
+  'DAILY exclusion fixture: today''s single occurrence generated'
+);
+
+set local role authenticated;
+set local request.jwt.claims to '{"sub":"ec300000-0000-4000-8000-000000000001","role":"authenticated"}';
+select lives_ok($$
+  delete from public.tasks where recurring_schedule_id = 'ec330000-0000-4000-8000-000000000060' and occurrence_date = current_date
+$$, 'deleting today''s DAILY occurrence as its creator succeeds');
+reset role;
+set local request.jwt.claims to '';
+
+select is(
+  (select count(*)::int from public.recurring_occurrence_exclusions
+     where recurring_schedule_id = 'ec330000-0000-4000-8000-000000000060' and occurrence_date = current_date),
+  1,
+  'Excluded even under the new one-day DAILY window'
+);
+
+select private.generate_recurring_task_occurrences(7);
+select is(
+  (select count(*)::int from public.tasks where recurring_schedule_id = 'ec330000-0000-4000-8000-000000000060'),
+  0,
+  'The next generator run (same day) does not recreate today''s deleted DAILY occurrence'
+);
+
+-- ===========================================================================
+-- 11. Atomicity: if recording the exclusion fails, the whole deletion rolls
+-- back -- the occurrence is NOT deleted either. Forces a failure with a
+-- temporary, impossible-to-satisfy CHECK constraint on
+-- recurring_occurrence_exclusions (added NOT VALID so it only applies to new
+-- rows, never re-validated against existing ones), then removes it again.
+-- ===========================================================================
+insert into public.workspaces (id, name, created_by, timezone) values
+  ('ec310000-0000-4000-8000-000000000003', 'RTO WS 3', 'ec300000-0000-4000-8000-000000000001', 'Asia/Dubai');
+insert into public.workspace_members (workspace_id, user_id) values
+  ('ec310000-0000-4000-8000-000000000003', 'ec300000-0000-4000-8000-000000000004');
+insert into public.projects (id, workspace_id, name, created_by) values
+  ('ec320000-0000-4000-8000-000000000003', 'ec310000-0000-4000-8000-000000000003', 'RTO Project 3', 'ec300000-0000-4000-8000-000000000001');
+insert into public.recurring_schedules
+  (id, workspace_id, project_id, title, recurrence_type, start_date, end_date, scheduled_time, assignee_ids, created_by)
+values
+  ('ec330000-0000-4000-8000-000000000070', 'ec310000-0000-4000-8000-000000000003', 'ec320000-0000-4000-8000-000000000003',
+   'RTO Atomicity', 'DAILY', current_date, null, '09:00',
+   array['ec300000-0000-4000-8000-000000000004']::uuid[], 'ec300000-0000-4000-8000-000000000001');
+
+select private.generate_recurring_task_occurrences(7);
+select is(
+  (select count(*)::int from public.tasks where recurring_schedule_id = 'ec330000-0000-4000-8000-000000000070'),
+  1,
+  'Atomicity fixture: today''s occurrence generated'
+);
+
+alter table public.recurring_occurrence_exclusions add constraint tmp_force_exclusion_failure check (false) not valid;
+
+set local role authenticated;
+set local request.jwt.claims to '{"sub":"ec300000-0000-4000-8000-000000000001","role":"authenticated"}';
+select throws_ok($$
+  delete from public.tasks where recurring_schedule_id = 'ec330000-0000-4000-8000-000000000070' and occurrence_date = current_date
+$$, '23514', null, 'a delete whose exclusion-recording trigger fails raises, instead of silently succeeding');
+reset role;
+set local request.jwt.claims to '';
+
+alter table public.recurring_occurrence_exclusions drop constraint tmp_force_exclusion_failure;
+
+select is(
+  (select count(*)::int from public.tasks where recurring_schedule_id = 'ec330000-0000-4000-8000-000000000070'),
+  1,
+  'Atomic rollback: the task itself is still there -- the delete did not partially apply when its AFTER DELETE trigger failed'
+);
+select is(
+  (select count(*)::int from public.recurring_occurrence_exclusions where recurring_schedule_id = 'ec330000-0000-4000-8000-000000000070'),
+  0,
+  'Atomic rollback: no exclusion row leaked through either'
+);
+
+-- ===========================================================================
+-- 12. Rolling daily generation (059): generate_first_occurrence creates a
+-- schedule's first occurrence immediately (any recurrence type), is
+-- idempotent and ownership-checked, start_date now equals occurrence_date,
+-- an unresolved previous occurrence never blocks the next one, and the
+-- cron's own time-of-day is irrelevant -- the generator has no "did today
+-- already run" state, so calling it at any point in the day (a missed-9AM
+-- catch-up, or an accidental double-call) is always safe.
+-- ===========================================================================
+insert into public.workspaces (id, name, created_by, timezone) values
+  ('ec310000-0000-4000-8000-000000000004', 'RTO WS 4', 'ec300000-0000-4000-8000-000000000001', 'Asia/Dubai');
+insert into public.workspace_members (workspace_id, user_id) values
+  ('ec310000-0000-4000-8000-000000000004', 'ec300000-0000-4000-8000-000000000004');
+insert into public.projects (id, workspace_id, name, created_by) values
+  ('ec320000-0000-4000-8000-000000000004', 'ec310000-0000-4000-8000-000000000004', 'RTO Project 4', 'ec300000-0000-4000-8000-000000000001');
+insert into public.recurring_schedules
+  (id, workspace_id, project_id, title, recurrence_type, start_date, end_date, scheduled_time, assignee_ids, created_by)
+values
+  ('ec330000-0000-4000-8000-000000000080', 'ec310000-0000-4000-8000-000000000004', 'ec320000-0000-4000-8000-000000000004',
+   'RTO Immediate', 'DAILY', current_date, null, '09:00',
+   array['ec300000-0000-4000-8000-000000000004']::uuid[], 'ec300000-0000-4000-8000-000000000001');
+
+-- 12a. Immediate first occurrence, as the creator would get right after
+-- createRecurringSchedule's insert.
+set local role authenticated;
+set local request.jwt.claims to '{"sub":"ec300000-0000-4000-8000-000000000001","role":"authenticated"}';
+
+select is(
+  (select public.generate_first_occurrence('ec330000-0000-4000-8000-000000000080'::uuid)),
+  1,
+  '059: generate_first_occurrence creates the schedule''s first occurrence immediately, not on the next cron tick'
+);
+select is(
+  (select format('%s|%s|%s|%s', start_date, scheduled_date, due_date, occurrence_date)
+     from public.tasks where recurring_schedule_id = 'ec330000-0000-4000-8000-000000000080'),
+  (select format('%s|%s|%s|%s', current_date, current_date, current_date, current_date)),
+  '059: start_date, scheduled_date and due_date all equal occurrence_date (today)'
+);
+
+-- 12b. Repeated execution (accidental double-call, or a cron race) creates
+-- no duplicate -- same idempotent path as the scheduler.
+select is(
+  (select public.generate_first_occurrence('ec330000-0000-4000-8000-000000000080'::uuid)),
+  0,
+  '059: calling generate_first_occurrence again creates nothing new'
+);
+select is(
+  (select count(*)::int from public.tasks where recurring_schedule_id = 'ec330000-0000-4000-8000-000000000080'),
+  1,
+  '059: still exactly one occurrence after the repeat call'
+);
+
+-- 12c. Ownership check: a different admin cannot generate occurrences for a
+-- schedule they did not create.
+set local request.jwt.claims to '{"sub":"ec300000-0000-4000-8000-000000000002","role":"authenticated"}';
+select throws_ok($$
+  select public.generate_first_occurrence('ec330000-0000-4000-8000-000000000080'::uuid)
+$$, '42501', null, '059: an admin who did not create the schedule cannot call generate_first_occurrence for it');
+
+reset role;
+set local request.jwt.claims to '';
+select is(
+  (select count(*)::int from public.tasks where recurring_schedule_id = 'ec330000-0000-4000-8000-000000000080'),
+  1,
+  '059: the unauthorized attempt created nothing'
+);
+
+-- 12d. A previous occurrence left pending/overdue never blocks the next
+-- one. Simulates "yesterday" (still TODO) coexisting with today's.
+insert into public.tasks (id, workspace_id, project_id, title, status, recurring_schedule_id, occurrence_date, scheduled_date, due_date, start_date, created_by) values
+  ('ec340000-0000-4000-8000-000000000003', 'ec310000-0000-4000-8000-000000000004', 'ec320000-0000-4000-8000-000000000004',
+   'RTO Immediate', 'TODO', 'ec330000-0000-4000-8000-000000000080', current_date - 1, current_date - 1, current_date - 1, current_date - 1, 'ec300000-0000-4000-8000-000000000001');
+
+select private.generate_recurring_task_occurrences(7);
+select is(
+  (select status from public.tasks where id = 'ec340000-0000-4000-8000-000000000003'),
+  'TODO',
+  '059: yesterday''s unresolved (pending/overdue) occurrence is left exactly as it was'
+);
+select is(
+  (select count(*)::int from public.tasks where recurring_schedule_id = 'ec330000-0000-4000-8000-000000000080' and occurrence_date = current_date),
+  1,
+  '059: today''s occurrence still exists alongside yesterday''s unresolved one -- never blocked by it'
+);
+
+-- 12e. Deleted occurrence still never regenerates through the new
+-- immediate-generation path (057 unaffected).
+set local role authenticated;
+set local request.jwt.claims to '{"sub":"ec300000-0000-4000-8000-000000000001","role":"authenticated"}';
+select lives_ok($$
+  delete from public.tasks where recurring_schedule_id = 'ec330000-0000-4000-8000-000000000080' and occurrence_date = current_date
+$$, 'deleting today''s immediate-generation occurrence succeeds');
+reset role;
+set local request.jwt.claims to '';
+
+select private.generate_recurring_task_occurrences(7, 'ec330000-0000-4000-8000-000000000080'::uuid);
+select is(
+  (select count(*)::int from public.tasks where recurring_schedule_id = 'ec330000-0000-4000-8000-000000000080' and occurrence_date = current_date),
+  0,
+  '059: the deleted occurrence is not regenerated even when the run is scoped to just this schedule'
+);
+
+-- 12f. Weekly schedules get the same immediate-first-occurrence benefit,
+-- and remain otherwise unaffected: chosen for today's own weekday so the
+-- test is deterministic on any run date. The default 7-day horizon from
+-- current_date spans 8 days, so a weekly cadence matches it twice (today
+-- and today+7) -- that is 058/WEEKLY's existing, unchanged horizon
+-- behavior, not something 059 introduces.
+insert into public.recurring_schedules
+  (id, workspace_id, project_id, title, recurrence_type, days_of_week, start_date, end_date, scheduled_time, assignee_ids, created_by)
+values
+  ('ec330000-0000-4000-8000-000000000081', 'ec310000-0000-4000-8000-000000000004', 'ec320000-0000-4000-8000-000000000004',
+   'RTO Immediate Weekly', 'WEEKLY', array[extract(isodow from current_date)::smallint], current_date, null, '09:00',
+   array['ec300000-0000-4000-8000-000000000004']::uuid[], 'ec300000-0000-4000-8000-000000000001');
+
+set local role authenticated;
+set local request.jwt.claims to '{"sub":"ec300000-0000-4000-8000-000000000001","role":"authenticated"}';
+select is(
+  (select public.generate_first_occurrence('ec330000-0000-4000-8000-000000000081'::uuid)),
+  2,
+  '059: generate_first_occurrence also generates a WEEKLY schedule''s occurrences immediately (today + today+7, its normal horizon)'
+);
+reset role;
+set local request.jwt.claims to '';
+select isnt_empty(
+  $$ select 1 from public.tasks where recurring_schedule_id = 'ec330000-0000-4000-8000-000000000081' and occurrence_date = current_date $$,
+  'WEEKLY: unaffected by 059 -- today''s occurrence is among those generated immediately'
 );
 
 select * from finish();

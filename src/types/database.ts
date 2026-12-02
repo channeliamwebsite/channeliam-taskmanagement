@@ -1923,6 +1923,7 @@ export type Database = {
         }[]
       }
       generate_client_reports_now: { Args: { p_client_id: string }; Returns: number }
+      generate_first_occurrence: { Args: { p_schedule_id: string }; Returns: number }
       get_client_contacts: {
         Args: { p_workspace_id: string }
         Returns: {

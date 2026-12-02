@@ -107,11 +107,13 @@ function validateFields(input: RecurringScheduleInput): ActionResult<ValidatedFi
 }
 
 /**
- * Creates a recurring schedule (configuration only -- no task is created
- * here). public.generate_recurring_task_occurrences(), the scheduled job
- * registered in migration 054, turns ACTIVE schedules into independent
- * tasks rows going forward. RLS enforces the same "may this caller create a
- * task/project in this workspace" rule createTask already uses -- see 054.
+ * Creates a recurring schedule, then immediately generates its first
+ * occurrence (059 -- any recurrence type, not just DAILY) instead of waiting
+ * for the next cron tick. public.generate_recurring_task_occurrences(), the
+ * scheduled job registered in migration 054 (daily at 9 AM IST since 059),
+ * keeps turning ACTIVE schedules into independent tasks rows going forward.
+ * RLS enforces the same "may this caller create a task/project in this
+ * workspace" rule createTask already uses -- see 054.
  */
 export async function createRecurringSchedule(input: RecurringScheduleInput): Promise<ActionResult<{ id: string }>> {
   const actor = await getActor();
@@ -155,6 +157,12 @@ export async function createRecurringSchedule(input: RecurringScheduleInput): Pr
     .select("id")
     .single();
   if (error || !data) return fail(dbError(error, "Could not create the recurring schedule."));
+
+  // Best-effort: the schedule exists either way, and the daily 9 AM IST
+  // cron (059) will pick it up if this fails for any reason -- same
+  // catch-up guarantee as a missed cron tick.
+  const { error: firstOccurrenceError } = await supabase.rpc("generate_first_occurrence", { p_schedule_id: data.id });
+  if (firstOccurrenceError) console.error("generate_first_occurrence failed", firstOccurrenceError);
 
   refresh();
   return ok({ id: data.id });

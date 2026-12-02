@@ -1,9 +1,10 @@
 -- Safe cascading task deletion (050, relaxed by 056): a task and its
 -- subtasks, at any nesting depth, delete together atomically, including any
--- comments, attachments or logged time anywhere in the subtree (056) --
--- unless something in that subtree is a daily-report/meeting follow-up
--- reference, which has no foreign key and would be left dangling, so that
--- case alone still refuses the whole deletion. Run with: npx supabase test db
+-- comments, attachments or logged time anywhere in the subtree (056). A
+-- daily-report/meeting follow-up reference, which has no foreign key, no
+-- longer blocks deletion either (060) -- the reference is removed instead,
+-- leaving the report/meeting record itself, and everything else on it,
+-- intact. Run with: npx supabase test db
 begin;
 create extension if not exists pgtap with schema extensions;
 select * from no_plan();
@@ -56,7 +57,7 @@ insert into public.tasks (id, workspace_id, project_id, parent_task_id, title, c
   -- 8. A meeting follow-up references a descendant.
   ('be000000-0000-4000-8000-000000000018', '9e000000-0000-4000-8000-000000000001', 'ae000000-0000-4000-8000-000000000001', null, 'MeetingParent', '8e000000-0000-4000-8000-000000000001'),
   ('be000000-0000-4000-8000-000000000019', '9e000000-0000-4000-8000-000000000001', 'ae000000-0000-4000-8000-000000000001', 'be000000-0000-4000-8000-000000000018', 'MeetingChild', '8e000000-0000-4000-8000-000000000001'),
-  -- 9. Atomic rollback: one clean child, one child still-protected (meeting follow-up).
+  -- 9. A parent whose SUBTASK (not the parent itself) is a meeting follow-up.
   ('be000000-0000-4000-8000-000000000020', '9e000000-0000-4000-8000-000000000001', 'ae000000-0000-4000-8000-000000000001', null, 'MixedParent', '8e000000-0000-4000-8000-000000000001'),
   ('be000000-0000-4000-8000-000000000021', '9e000000-0000-4000-8000-000000000001', 'ae000000-0000-4000-8000-000000000001', 'be000000-0000-4000-8000-000000000020', 'MixedCleanChild', '8e000000-0000-4000-8000-000000000001'),
   ('be000000-0000-4000-8000-000000000022', '9e000000-0000-4000-8000-000000000001', 'ae000000-0000-4000-8000-000000000001', 'be000000-0000-4000-8000-000000000020', 'MixedHistoryChild', '8e000000-0000-4000-8000-000000000001'),
@@ -70,19 +71,19 @@ insert into public.task_attachments (task_id, uploaded_by, file_name, file_url) 
   ('be000000-0000-4000-8000-000000000011', '8e000000-0000-4000-8000-000000000001', 'notes.pdf', 'https://example.test/notes.pdf');
 insert into public.time_entries (task_id, user_id, started_at, ended_at, duration_minutes) values
   ('be000000-0000-4000-8000-000000000013', '8e000000-0000-4000-8000-000000000001', '2026-10-26 04:00+00', '2026-10-26 05:00+00', 60);
-insert into public.daily_reports (user_id, workspace_id, report_date, linked_task_ids) values
-  ('8e000000-0000-4000-8000-000000000001', '9e000000-0000-4000-8000-000000000001', '2026-10-26', array['be000000-0000-4000-8000-000000000015']::uuid[]);
-insert into public.daily_reports (user_id, workspace_id, report_date, evening_snapshot) values
-  ('8e000000-0000-4000-8000-000000000001', '9e000000-0000-4000-8000-000000000001', '2026-10-27',
-   jsonb_build_object('version', 1, 'tasks', jsonb_build_array(jsonb_build_object('id', 'be000000-0000-4000-8000-000000000017'))));
+insert into public.daily_reports (user_id, workspace_id, report_date, blockers, linked_task_ids) values
+  ('8e000000-0000-4000-8000-000000000001', '9e000000-0000-4000-8000-000000000001', '2026-10-26', 'waiting on review', array['be000000-0000-4000-8000-000000000015']::uuid[]);
+insert into public.daily_reports (user_id, workspace_id, report_date, blockers, evening_snapshot) values
+  ('8e000000-0000-4000-8000-000000000001', '9e000000-0000-4000-8000-000000000001', '2026-10-27', 'none',
+   jsonb_build_object('version', 1, 'tasks', jsonb_build_array(jsonb_build_object('id', 'be000000-0000-4000-8000-000000000017', 'title', 'SnapshotChild'))));
 insert into public.meeting_links (id, workspace_id, title, url, created_by) values
   ('5e000000-0000-4000-8000-000000000001', '9e000000-0000-4000-8000-000000000001', 'Stand-up', 'https://meet.example.com/casc', '8e000000-0000-4000-8000-000000000001');
-insert into public.meeting_records (id, workspace_id, meeting_link_id, meeting_date, follow_up_task_ids) values
-  ('6e000000-0000-4000-8000-000000000001', '9e000000-0000-4000-8000-000000000001', '5e000000-0000-4000-8000-000000000001', '2026-10-26',
+insert into public.meeting_records (id, workspace_id, meeting_link_id, meeting_date, notes, follow_up_task_ids) values
+  ('6e000000-0000-4000-8000-000000000001', '9e000000-0000-4000-8000-000000000001', '5e000000-0000-4000-8000-000000000001', '2026-10-26', 'standup notes',
    array['be000000-0000-4000-8000-000000000019']::uuid[]),
-  -- The mixed subtree's "still-protected" descendant (9): a meeting follow-up
-  -- reference, the one kind of history 056 still refuses to delete through.
-  ('6e000000-0000-4000-8000-000000000002', '9e000000-0000-4000-8000-000000000001', '5e000000-0000-4000-8000-000000000001', '2026-10-27',
+  -- The mixed subtree's descendant (9): a meeting follow-up reference on a
+  -- SUBTASK, not the parent being deleted.
+  ('6e000000-0000-4000-8000-000000000002', '9e000000-0000-4000-8000-000000000001', '5e000000-0000-4000-8000-000000000001', '2026-10-27', 'review notes',
    array['be000000-0000-4000-8000-000000000022']::uuid[]);
 
 set local role authenticated;
@@ -143,37 +144,74 @@ select is((select format('%s|%s',
   '0|0', 'the parent, the timed subtask and its time entry are all gone');
 
 -- ---------------------------------------------------------------------------
--- 7. Daily-report references on a descendant (array column and snapshot): blocks.
+-- 7. Daily-report references on a descendant (array column and snapshot):
+-- deletes, and the reference is scrubbed (060) -- the report itself, and
+-- every other field on it, is kept.
 -- ---------------------------------------------------------------------------
-select throws_ok($$ delete from public.tasks where id = 'be000000-0000-4000-8000-000000000014' $$,
-  '55000', null, 'a parent whose subtask is in a daily report''s linked_task_ids cannot be deleted');
-select throws_ok($$ delete from public.tasks where id = 'be000000-0000-4000-8000-000000000016' $$,
-  '55000', null, 'a parent whose subtask is in a daily report''s evening_snapshot cannot be deleted');
+select lives_ok($$ delete from public.tasks where id = 'be000000-0000-4000-8000-000000000014' $$,
+  'a parent whose subtask is in a daily report''s linked_task_ids can now be deleted (060)');
+select lives_ok($$ delete from public.tasks where id = 'be000000-0000-4000-8000-000000000016' $$,
+  'a parent whose subtask is in a daily report''s evening_snapshot can now be deleted (060)');
 select is((select count(*)::int from public.tasks
     where id in ('be000000-0000-4000-8000-000000000014', 'be000000-0000-4000-8000-000000000015',
                  'be000000-0000-4000-8000-000000000016', 'be000000-0000-4000-8000-000000000017')),
-  4, 'both report-referenced subtrees remain intact');
+  0, 'both subtrees (parent + referenced subtask) are gone');
+select is(
+  (select format('%s|%s',
+     (select linked_task_ids from public.daily_reports where report_date = '2026-10-26'),
+     (select blockers from public.daily_reports where report_date = '2026-10-26'))),
+  '{}|waiting on review',
+  'the daily report survives: linked_task_ids no longer contains the deleted id, every other field (blockers) is untouched'
+);
+select is(
+  (select format('%s|%s',
+     (select evening_snapshot -> 'tasks' from public.daily_reports where report_date = '2026-10-27'),
+     (select blockers from public.daily_reports where report_date = '2026-10-27'))),
+  '[]|none',
+  'the other daily report survives: evening_snapshot.tasks no longer contains the deleted id''s element, blockers is untouched'
+);
 
 -- ---------------------------------------------------------------------------
--- 8. Meeting follow-up references on a descendant: blocks.
+-- 8. Meeting follow-up reference on a descendant: deletes, and the reference
+-- is scrubbed (060) -- the meeting record itself, and every other field on
+-- it, is kept.
 -- ---------------------------------------------------------------------------
-select throws_ok($$ delete from public.tasks where id = 'be000000-0000-4000-8000-000000000018' $$,
-  '55000', null, 'a parent whose subtask is a meeting follow-up cannot be deleted');
+select lives_ok($$ delete from public.tasks where id = 'be000000-0000-4000-8000-000000000018' $$,
+  'a parent whose subtask is a meeting follow-up can now be deleted (060)');
 select is((select count(*)::int from public.tasks
     where id in ('be000000-0000-4000-8000-000000000018', 'be000000-0000-4000-8000-000000000019')),
-  2, 'the parent and the referenced subtask both remain');
+  0, 'the parent and the referenced subtask are both gone');
+-- meeting_records is readable only by super admins (013); reset to the
+-- unrestricted connection role to read it back, same as a direct DB check.
+reset role;
+set local request.jwt.claims to '';
+select is(
+  (select format('%s|%s', follow_up_task_ids, notes) from public.meeting_records where id = '6e000000-0000-4000-8000-000000000001'),
+  '{}|standup notes',
+  'the meeting record survives: follow_up_task_ids no longer contains the deleted id, every other field (notes) is untouched'
+);
+set local role authenticated;
+set local request.jwt.claims to '{"sub":"8e000000-0000-4000-8000-000000000001","role":"authenticated"}';
 
 -- ---------------------------------------------------------------------------
--- 9. Atomic rollback: one blocked descendant refuses the whole subtree, not
--- just the blocked one -- the clean sibling is not silently deleted either.
--- A comment/attachment/time entry no longer blocks (056), so this now uses
--- the one kind of history that still does: a meeting follow-up reference.
+-- 9. A parent whose SUBTASK (not the parent itself) is a meeting follow-up:
+-- deleting the parent cascades to the referenced subtask too, scrubbing its
+-- reference -- not just a direct delete of the referenced task itself.
 -- ---------------------------------------------------------------------------
-select throws_ok($$ delete from public.tasks where id = 'be000000-0000-4000-8000-000000000020' $$,
-  '55000', null, 'a parent with one clean child and one meeting-follow-up child cannot be deleted');
+select lives_ok($$ delete from public.tasks where id = 'be000000-0000-4000-8000-000000000020' $$,
+  'a parent with one clean child and one meeting-follow-up child can now be deleted (060)');
 select is((select count(*)::int from public.tasks
     where id in ('be000000-0000-4000-8000-000000000020', 'be000000-0000-4000-8000-000000000021', 'be000000-0000-4000-8000-000000000022')),
-  3, 'the parent, the clean child and the referenced child all remain -- nothing was partially deleted');
+  0, 'the parent, the clean child and the referenced child are all gone');
+reset role;
+set local request.jwt.claims to '';
+select is(
+  (select follow_up_task_ids from public.meeting_records where id = '6e000000-0000-4000-8000-000000000002'),
+  '{}'::uuid[],
+  'the second meeting record survives: its follow_up_task_ids no longer contains the cascade-deleted subtask''s id'
+);
+set local role authenticated;
+set local request.jwt.claims to '{"sub":"8e000000-0000-4000-8000-000000000001","role":"authenticated"}';
 
 -- ---------------------------------------------------------------------------
 -- 10. Unauthorized deletion: RLS (unchanged) still refuses it, regardless of
@@ -261,6 +299,72 @@ set local request.jwt.claims to '';
 select isnt_empty(
   $$ select 1 from public.tasks where id = 'be000000-0000-4000-8000-000000000028' $$,
   'the task adm was not authorized to delete remains, even though it was named in the same bulk statement'
+);
+
+-- ---------------------------------------------------------------------------
+-- 12. Bulk deletion of two independently-referenced tasks (one in a daily
+-- report, one in a meeting follow-up) in a single statement: both references
+-- are scrubbed together, not just the first.
+-- ---------------------------------------------------------------------------
+insert into public.tasks (id, workspace_id, project_id, title, created_by) values
+  ('be000000-0000-4000-8000-000000000030', '9e000000-0000-4000-8000-000000000001', 'ae000000-0000-4000-8000-000000000001', 'BulkReportRef', '8e000000-0000-4000-8000-000000000001'),
+  ('be000000-0000-4000-8000-000000000031', '9e000000-0000-4000-8000-000000000001', 'ae000000-0000-4000-8000-000000000001', 'BulkMeetingRef', '8e000000-0000-4000-8000-000000000001');
+insert into public.daily_reports (user_id, workspace_id, report_date, linked_task_ids) values
+  ('8e000000-0000-4000-8000-000000000001', '9e000000-0000-4000-8000-000000000001', '2026-10-28', array['be000000-0000-4000-8000-000000000030']::uuid[]);
+insert into public.meeting_records (id, workspace_id, meeting_link_id, meeting_date, follow_up_task_ids) values
+  ('6e000000-0000-4000-8000-000000000003', '9e000000-0000-4000-8000-000000000001', '5e000000-0000-4000-8000-000000000001', '2026-10-28',
+   array['be000000-0000-4000-8000-000000000031']::uuid[]);
+
+set local role authenticated;
+set local request.jwt.claims to '{"sub":"8e000000-0000-4000-8000-000000000001","role":"authenticated"}';
+select lives_ok($$
+  delete from public.tasks where id in ('be000000-0000-4000-8000-000000000030', 'be000000-0000-4000-8000-000000000031')
+$$, 'bulk-deleting two independently-referenced tasks in one statement succeeds');
+reset role;
+set local request.jwt.claims to '';
+
+select is(
+  (select count(*)::int from public.tasks where id in ('be000000-0000-4000-8000-000000000030', 'be000000-0000-4000-8000-000000000031')),
+  0, 'both bulk-deleted tasks are gone'
+);
+select is(
+  (select format('%s|%s',
+     (select linked_task_ids from public.daily_reports where report_date = '2026-10-28'),
+     (select follow_up_task_ids from public.meeting_records where id = '6e000000-0000-4000-8000-000000000003'))),
+  '{}|{}',
+  'bulk deletion in one statement scrubs both the daily-report and the meeting reference, not just the first'
+);
+
+-- ---------------------------------------------------------------------------
+-- 13. Atomic rollback: if reference cleanup itself fails, the task is not
+-- deleted either. Forces a failure with a temporary, impossible-to-satisfy
+-- CHECK constraint on daily_reports (added NOT VALID so it only applies to
+-- new rows, never re-validated against existing ones), then removes it again.
+-- ---------------------------------------------------------------------------
+insert into public.tasks (id, workspace_id, project_id, title, created_by) values
+  ('be000000-0000-4000-8000-000000000032', '9e000000-0000-4000-8000-000000000001', 'ae000000-0000-4000-8000-000000000001', 'ScrubFailure', '8e000000-0000-4000-8000-000000000001');
+insert into public.daily_reports (user_id, workspace_id, report_date, linked_task_ids) values
+  ('8e000000-0000-4000-8000-000000000001', '9e000000-0000-4000-8000-000000000001', '2026-10-29', array['be000000-0000-4000-8000-000000000032']::uuid[]);
+
+alter table public.daily_reports add constraint tmp_force_scrub_failure check (false) not valid;
+
+set local role authenticated;
+set local request.jwt.claims to '{"sub":"8e000000-0000-4000-8000-000000000001","role":"authenticated"}';
+select throws_ok($$ delete from public.tasks where id = 'be000000-0000-4000-8000-000000000032' $$,
+  '23514', null, 'a delete whose reference-cleanup update fails raises, instead of silently succeeding');
+reset role;
+set local request.jwt.claims to '';
+
+alter table public.daily_reports drop constraint tmp_force_scrub_failure;
+
+select is(
+  (select count(*)::int from public.tasks where id = 'be000000-0000-4000-8000-000000000032'),
+  1, 'atomic rollback: the task itself is still there -- the delete did not partially apply when scrubbing failed'
+);
+select is(
+  (select linked_task_ids from public.daily_reports where report_date = '2026-10-29'),
+  array['be000000-0000-4000-8000-000000000032']::uuid[],
+  'atomic rollback: the reference was not partially scrubbed either'
 );
 
 select * from finish();

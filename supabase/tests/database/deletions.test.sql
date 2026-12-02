@@ -206,7 +206,9 @@ reset role;
 set local request.jwt.claims to '';
 
 -- ---------------------------------------------------------------------------
--- 027: report and meeting references count as history.
+-- 027/060: a task named in a report or meeting follow-up deletes too -- the
+-- reference is scrubbed instead of refusing the delete (060). The report and
+-- meeting record themselves, and every other field on them, are kept.
 -- ---------------------------------------------------------------------------
 reset role;
 set local request.jwt.claims to '';
@@ -218,15 +220,30 @@ values ('8d000000-0000-4000-8000-000000000003', '9d000000-0000-4000-8000-0000000
         array['bd000000-0000-4000-8000-000000000007']::uuid[], '2026-10-28 09:00+05:30');
 insert into public.meeting_links (id, workspace_id, title, url) values
   ('5d000000-0000-4000-8000-000000000009', '9d000000-0000-4000-8000-000000000001', 'Retro', 'https://meet.example.com/r');
-insert into public.meeting_records (workspace_id, meeting_link_id, meeting_date, follow_up_task_ids) values
-  ('9d000000-0000-4000-8000-000000000001', '5d000000-0000-4000-8000-000000000009', '2026-10-28',
+insert into public.meeting_records (id, workspace_id, meeting_link_id, meeting_date, notes, follow_up_task_ids) values
+  ('6d000000-0000-4000-8000-000000000004', '9d000000-0000-4000-8000-000000000001', '5d000000-0000-4000-8000-000000000009', '2026-10-28', 'retro notes',
    array['bd000000-0000-4000-8000-000000000008']::uuid[]);
 set local role authenticated;
 set local request.jwt.claims to '{"sub":"8d000000-0000-4000-8000-000000000001","role":"authenticated"}';
-select throws_ok($$ delete from public.tasks where id = 'bd000000-0000-4000-8000-000000000007' $$,
-  '55000', null, 'a task named in a daily report cannot be deleted');
-select throws_ok($$ delete from public.tasks where id = 'bd000000-0000-4000-8000-000000000008' $$,
-  '55000', null, 'a meeting follow-up task cannot be deleted');
+select lives_ok($$ delete from public.tasks where id = 'bd000000-0000-4000-8000-000000000007' $$,
+  'a task named in a daily report can now be deleted (060)');
+select lives_ok($$ delete from public.tasks where id = 'bd000000-0000-4000-8000-000000000008' $$,
+  'a meeting follow-up task can now be deleted (060)');
+select is(
+  (select planned_task_ids from public.daily_reports where report_date = '2026-10-28'),
+  '{}'::uuid[],
+  'the daily report survives: planned_task_ids no longer contains the deleted id'
+);
+select is(
+  (select morning_submitted_at = '2026-10-28 09:00+05:30'::timestamptz from public.daily_reports where report_date = '2026-10-28'),
+  true,
+  'the daily report''s morning_submitted_at is untouched'
+);
+select is(
+  (select format('%s|%s', follow_up_task_ids, notes) from public.meeting_records where id = '6d000000-0000-4000-8000-000000000004'),
+  '{}|retro notes',
+  'the meeting record survives: follow_up_task_ids no longer contains the deleted id, notes is untouched'
+);
 reset role;
 set local request.jwt.claims to '';
 

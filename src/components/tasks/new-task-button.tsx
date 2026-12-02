@@ -6,7 +6,8 @@ import { useState } from "react";
 import { Button } from "@/components/ui/button";
 
 import type { MemberOption } from "./assignee-picker";
-import { TaskFormDialog, type ProjectOption } from "./task-form-dialog";
+import { LazyTaskFormDialog as TaskFormDialog } from "./lazy-task-form-dialog";
+import type { ProjectOption } from "./task-form-dialog";
 
 export function NewTaskButton({
   projects,

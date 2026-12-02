@@ -22,7 +22,8 @@ import { ROLE_LABELS } from "@/lib/auth/roles";
 import { describeImpact } from "@/lib/deletion";
 
 import { AssigneePicker, type MemberOption } from "./assignee-picker";
-import { TaskFormDialog, type TaskFormValues } from "./task-form-dialog";
+import { LazyTaskFormDialog as TaskFormDialog } from "./lazy-task-form-dialog";
+import type { TaskFormValues } from "./task-form-dialog";
 
 export function TaskHeaderActions({
   taskId,
@@ -52,14 +53,12 @@ export function TaskHeaderActions({
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [pending, startTransition] = useTransition();
   const impact = useDeletionImpact(deleteOpen, () => getTaskDeletionImpact(taskId));
-  // Comments, attachments and logged time are real work history (027) and
-  // still block deletion of the whole subtree; subtasks alone no longer do
-  // (050) -- deleting a task now deletes every descendant with it,
-  // atomically. A descendant named in a daily report or meeting follow-up is
-  // a third guard enforced only by the database, not reflected here;
-  // deleteTask below surfaces it as an error if it's ever hit.
-  const hasKeptHistory =
-    impact.status === "ready" && impact.data.comments + impact.data.attachments + impact.data.timeEntries > 0;
+  // Subtasks, comments, attachments and logged time are all deleted along
+  // with the task now (050, 056), shown below so nothing disappears as a
+  // surprise. A descendant named in a daily report or meeting follow-up is
+  // the one remaining guard, enforced only by the database (no FK to catch
+  // it) and not reflected here; deleteTask below surfaces it as an error if
+  // it's ever hit, and the task is cancelled instead.
   const descendantCount = impact.status === "ready" ? impact.data.subtasks : 0;
 
   return (
@@ -109,14 +108,12 @@ export function TaskHeaderActions({
         onOpenChange={setDeleteOpen}
         title={`Delete “${title}”?`}
         description={
-          hasKeptHistory
-            ? "This task or one of its subtasks has comments, attachments or logged time, so it cannot be deleted. Set its status to Cancelled instead; its history is kept."
-            : descendantCount
-              ? `This task and all ${descendantCount} of its subtask${descendantCount === 1 ? "" : "s"} will be permanently deleted. Assigned people are not affected. A task named in a daily report or meeting follow-up cannot be deleted.`
-              : "This task has no subtasks or history and will be permanently deleted. Assigned people are not affected. A task named in a daily report or meeting follow-up cannot be deleted."
+          descendantCount
+            ? `This task and all ${descendantCount} of its subtask${descendantCount === 1 ? "" : "s"} will be permanently deleted, along with any comments, attachments and logged time. Assigned people are not affected. A task named in a daily report or meeting follow-up cannot be deleted.`
+            : "This task will be permanently deleted, along with any comments, attachments and logged time. Assigned people are not affected. A task named in a daily report or meeting follow-up cannot be deleted."
         }
         pending={pending}
-        confirmDisabled={impact.status !== "ready" || hasKeptHistory}
+        confirmDisabled={impact.status !== "ready"}
         onConfirm={() =>
           startTransition(async () => {
             const r = await deleteTask(taskId);

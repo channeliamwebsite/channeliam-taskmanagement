@@ -1,8 +1,9 @@
--- Safe cascading task deletion (050): a task and its subtasks, at any
--- nesting depth, delete together atomically as long as nothing in the whole
--- subtree is comments, attachments, logged time, or a daily-report/meeting
--- follow-up reference -- in which case the entire deletion is refused, same
--- as a single task with history already was (027). Run with: npx supabase test db
+-- Safe cascading task deletion (050, relaxed by 056): a task and its
+-- subtasks, at any nesting depth, delete together atomically, including any
+-- comments, attachments or logged time anywhere in the subtree (056) --
+-- unless something in that subtree is a daily-report/meeting follow-up
+-- reference, which has no foreign key and would be left dangling, so that
+-- case alone still refuses the whole deletion. Run with: npx supabase test db
 begin;
 create extension if not exists pgtap with schema extensions;
 select * from no_plan();
@@ -37,13 +38,13 @@ insert into public.tasks (id, workspace_id, project_id, parent_task_id, title, c
   ('be000000-0000-4000-8000-000000000005', '9e000000-0000-4000-8000-000000000001', 'ae000000-0000-4000-8000-000000000001', null, 'DeepParent', '8e000000-0000-4000-8000-000000000001'),
   ('be000000-0000-4000-8000-000000000006', '9e000000-0000-4000-8000-000000000001', 'ae000000-0000-4000-8000-000000000001', 'be000000-0000-4000-8000-000000000005', 'DeepChild', '8e000000-0000-4000-8000-000000000001'),
   ('be000000-0000-4000-8000-000000000007', '9e000000-0000-4000-8000-000000000001', 'ae000000-0000-4000-8000-000000000001', 'be000000-0000-4000-8000-000000000006', 'DeepGrandchild', '8e000000-0000-4000-8000-000000000001'),
-  -- 4. A comment on a descendant blocks the whole subtree.
+  -- 4. A comment on a descendant no longer blocks the subtree (056).
   ('be000000-0000-4000-8000-000000000008', '9e000000-0000-4000-8000-000000000001', 'ae000000-0000-4000-8000-000000000001', null, 'CommentParent', '8e000000-0000-4000-8000-000000000001'),
   ('be000000-0000-4000-8000-000000000009', '9e000000-0000-4000-8000-000000000001', 'ae000000-0000-4000-8000-000000000001', 'be000000-0000-4000-8000-000000000008', 'CommentChild', '8e000000-0000-4000-8000-000000000001'),
-  -- 5. An attachment on a descendant blocks the whole subtree.
+  -- 5. An attachment on a descendant no longer blocks the subtree (056).
   ('be000000-0000-4000-8000-000000000010', '9e000000-0000-4000-8000-000000000001', 'ae000000-0000-4000-8000-000000000001', null, 'AttachParent', '8e000000-0000-4000-8000-000000000001'),
   ('be000000-0000-4000-8000-000000000011', '9e000000-0000-4000-8000-000000000001', 'ae000000-0000-4000-8000-000000000001', 'be000000-0000-4000-8000-000000000010', 'AttachChild', '8e000000-0000-4000-8000-000000000001'),
-  -- 6. A time entry on a descendant blocks the whole subtree.
+  -- 6. A time entry on a descendant no longer blocks the subtree (056).
   ('be000000-0000-4000-8000-000000000012', '9e000000-0000-4000-8000-000000000001', 'ae000000-0000-4000-8000-000000000001', null, 'TimeParent', '8e000000-0000-4000-8000-000000000001'),
   ('be000000-0000-4000-8000-000000000013', '9e000000-0000-4000-8000-000000000001', 'ae000000-0000-4000-8000-000000000001', 'be000000-0000-4000-8000-000000000012', 'TimeChild', '8e000000-0000-4000-8000-000000000001'),
   -- 7. A daily report's linked_task_ids references a descendant.
@@ -55,7 +56,7 @@ insert into public.tasks (id, workspace_id, project_id, parent_task_id, title, c
   -- 8. A meeting follow-up references a descendant.
   ('be000000-0000-4000-8000-000000000018', '9e000000-0000-4000-8000-000000000001', 'ae000000-0000-4000-8000-000000000001', null, 'MeetingParent', '8e000000-0000-4000-8000-000000000001'),
   ('be000000-0000-4000-8000-000000000019', '9e000000-0000-4000-8000-000000000001', 'ae000000-0000-4000-8000-000000000001', 'be000000-0000-4000-8000-000000000018', 'MeetingChild', '8e000000-0000-4000-8000-000000000001'),
-  -- 9. Atomic rollback: one clean child, one child with a comment.
+  -- 9. Atomic rollback: one clean child, one child still-protected (meeting follow-up).
   ('be000000-0000-4000-8000-000000000020', '9e000000-0000-4000-8000-000000000001', 'ae000000-0000-4000-8000-000000000001', null, 'MixedParent', '8e000000-0000-4000-8000-000000000001'),
   ('be000000-0000-4000-8000-000000000021', '9e000000-0000-4000-8000-000000000001', 'ae000000-0000-4000-8000-000000000001', 'be000000-0000-4000-8000-000000000020', 'MixedCleanChild', '8e000000-0000-4000-8000-000000000001'),
   ('be000000-0000-4000-8000-000000000022', '9e000000-0000-4000-8000-000000000001', 'ae000000-0000-4000-8000-000000000001', 'be000000-0000-4000-8000-000000000020', 'MixedHistoryChild', '8e000000-0000-4000-8000-000000000001'),
@@ -64,8 +65,7 @@ insert into public.tasks (id, workspace_id, project_id, parent_task_id, title, c
   ('be000000-0000-4000-8000-000000000024', '9e000000-0000-4000-8000-000000000001', 'ae000000-0000-4000-8000-000000000001', 'be000000-0000-4000-8000-000000000023', 'UnauthChild', '8e000000-0000-4000-8000-000000000001');
 
 insert into public.task_comments (task_id, user_id, comment) values
-  ('be000000-0000-4000-8000-000000000009', '8e000000-0000-4000-8000-000000000001', 'a comment on the descendant'),
-  ('be000000-0000-4000-8000-000000000022', '8e000000-0000-4000-8000-000000000001', 'a comment on the mixed descendant');
+  ('be000000-0000-4000-8000-000000000009', '8e000000-0000-4000-8000-000000000001', 'a comment on the descendant');
 insert into public.task_attachments (task_id, uploaded_by, file_name, file_url) values
   ('be000000-0000-4000-8000-000000000011', '8e000000-0000-4000-8000-000000000001', 'notes.pdf', 'https://example.test/notes.pdf');
 insert into public.time_entries (task_id, user_id, started_at, ended_at, duration_minutes) values
@@ -79,7 +79,11 @@ insert into public.meeting_links (id, workspace_id, title, url, created_by) valu
   ('5e000000-0000-4000-8000-000000000001', '9e000000-0000-4000-8000-000000000001', 'Stand-up', 'https://meet.example.com/casc', '8e000000-0000-4000-8000-000000000001');
 insert into public.meeting_records (id, workspace_id, meeting_link_id, meeting_date, follow_up_task_ids) values
   ('6e000000-0000-4000-8000-000000000001', '9e000000-0000-4000-8000-000000000001', '5e000000-0000-4000-8000-000000000001', '2026-10-26',
-   array['be000000-0000-4000-8000-000000000019']::uuid[]);
+   array['be000000-0000-4000-8000-000000000019']::uuid[]),
+  -- The mixed subtree's "still-protected" descendant (9): a meeting follow-up
+  -- reference, the one kind of history 056 still refuses to delete through.
+  ('6e000000-0000-4000-8000-000000000002', '9e000000-0000-4000-8000-000000000001', '5e000000-0000-4000-8000-000000000001', '2026-10-27',
+   array['be000000-0000-4000-8000-000000000022']::uuid[]);
 
 set local role authenticated;
 set local request.jwt.claims to '{"sub":"8e000000-0000-4000-8000-000000000001","role":"authenticated"}';
@@ -109,31 +113,34 @@ select is((select count(*)::int from public.tasks
   0, 'the parent, child and grandchild are all gone -- unlimited nesting cascades');
 
 -- ---------------------------------------------------------------------------
--- 4. Comments on a descendant: the existing protection still blocks it.
+-- 4. Comments on a descendant: no longer blocks (056) -- cascades away too.
 -- ---------------------------------------------------------------------------
-select throws_ok($$ delete from public.tasks where id = 'be000000-0000-4000-8000-000000000008' $$,
-  '55000', null, 'a parent whose subtask has a comment cannot be deleted');
-select is((select count(*)::int from public.tasks
-    where id in ('be000000-0000-4000-8000-000000000008', 'be000000-0000-4000-8000-000000000009')),
-  2, 'the parent and the commented subtask both remain');
+select lives_ok($$ delete from public.tasks where id = 'be000000-0000-4000-8000-000000000008' $$,
+  'a parent whose subtask has a comment can now be deleted (056)');
+select is((select format('%s|%s',
+    (select count(*)::int from public.tasks where id in ('be000000-0000-4000-8000-000000000008', 'be000000-0000-4000-8000-000000000009')),
+    (select count(*)::int from public.task_comments where task_id = 'be000000-0000-4000-8000-000000000009'))),
+  '0|0', 'the parent, the commented subtask and its comment are all gone');
 
 -- ---------------------------------------------------------------------------
--- 5. Attachments on a descendant: still blocks.
+-- 5. Attachments on a descendant: no longer blocks (056) -- cascades away too.
 -- ---------------------------------------------------------------------------
-select throws_ok($$ delete from public.tasks where id = 'be000000-0000-4000-8000-000000000010' $$,
-  '55000', null, 'a parent whose subtask has an attachment cannot be deleted');
-select is((select count(*)::int from public.tasks
-    where id in ('be000000-0000-4000-8000-000000000010', 'be000000-0000-4000-8000-000000000011')),
-  2, 'the parent and the attached subtask both remain');
+select lives_ok($$ delete from public.tasks where id = 'be000000-0000-4000-8000-000000000010' $$,
+  'a parent whose subtask has an attachment can now be deleted (056)');
+select is((select format('%s|%s',
+    (select count(*)::int from public.tasks where id in ('be000000-0000-4000-8000-000000000010', 'be000000-0000-4000-8000-000000000011')),
+    (select count(*)::int from public.task_attachments where task_id = 'be000000-0000-4000-8000-000000000011'))),
+  '0|0', 'the parent, the attached subtask and its attachment are all gone');
 
 -- ---------------------------------------------------------------------------
--- 6. Time entries on a descendant: still blocks.
+-- 6. Time entries on a descendant: no longer blocks (056) -- cascades away too.
 -- ---------------------------------------------------------------------------
-select throws_ok($$ delete from public.tasks where id = 'be000000-0000-4000-8000-000000000012' $$,
-  '55000', null, 'a parent whose subtask has logged time cannot be deleted');
-select is((select count(*)::int from public.tasks
-    where id in ('be000000-0000-4000-8000-000000000012', 'be000000-0000-4000-8000-000000000013')),
-  2, 'the parent and the timed subtask both remain');
+select lives_ok($$ delete from public.tasks where id = 'be000000-0000-4000-8000-000000000012' $$,
+  'a parent whose subtask has logged time can now be deleted (056)');
+select is((select format('%s|%s',
+    (select count(*)::int from public.tasks where id in ('be000000-0000-4000-8000-000000000012', 'be000000-0000-4000-8000-000000000013')),
+    (select count(*)::int from public.time_entries where task_id = 'be000000-0000-4000-8000-000000000013'))),
+  '0|0', 'the parent, the timed subtask and its time entry are all gone');
 
 -- ---------------------------------------------------------------------------
 -- 7. Daily-report references on a descendant (array column and snapshot): blocks.
@@ -159,12 +166,14 @@ select is((select count(*)::int from public.tasks
 -- ---------------------------------------------------------------------------
 -- 9. Atomic rollback: one blocked descendant refuses the whole subtree, not
 -- just the blocked one -- the clean sibling is not silently deleted either.
+-- A comment/attachment/time entry no longer blocks (056), so this now uses
+-- the one kind of history that still does: a meeting follow-up reference.
 -- ---------------------------------------------------------------------------
 select throws_ok($$ delete from public.tasks where id = 'be000000-0000-4000-8000-000000000020' $$,
-  '55000', null, 'a parent with one clean child and one commented child cannot be deleted');
+  '55000', null, 'a parent with one clean child and one meeting-follow-up child cannot be deleted');
 select is((select count(*)::int from public.tasks
     where id in ('be000000-0000-4000-8000-000000000020', 'be000000-0000-4000-8000-000000000021', 'be000000-0000-4000-8000-000000000022')),
-  3, 'the parent, the clean child and the commented child all remain -- nothing was partially deleted');
+  3, 'the parent, the clean child and the referenced child all remain -- nothing was partially deleted');
 
 -- ---------------------------------------------------------------------------
 -- 10. Unauthorized deletion: RLS (unchanged) still refuses it, regardless of

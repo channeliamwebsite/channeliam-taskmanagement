@@ -515,6 +515,12 @@ export function toTaskRows(tasks: TaskSummary[], session: Session, today = today
       // Mirrors canEditOrDeleteOwnTaskAs (045): Operational Manager only for
       // tasks it personally created.
       (role === "OPERATIONAL_MANAGER" && t.createdBy === userId),
+    // Mirrors the "tasks: creators can delete their own tasks" RLS policy
+    // (045): creator-only, and only Admin/Operational Manager ever have
+    // delete rights at all (same as getTask's own canDelete, which also
+    // checks canEditOrDeleteOwnTaskAs -- redundant here, since createdBy ===
+    // userId alone already satisfies that function for both roles).
+    canDelete: (role === "ADMIN" || role === "OPERATIONAL_MANAGER") && t.createdBy === userId,
   }));
 }
 

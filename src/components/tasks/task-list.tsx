@@ -285,7 +285,7 @@ export function TaskList({
           open={confirmOpen}
           onOpenChange={setConfirmOpen}
           title={`Delete ${selected.size} task${selected.size === 1 ? "" : "s"}?`}
-          description="These tasks will be permanently deleted. Assigned people are not affected. The whole action is cancelled, deleting nothing, if any selected task (or one of its subtasks) is named in a daily report or meeting follow-up."
+          description="These tasks will be permanently deleted. Assigned people are not affected."
           pending={pending}
           confirmDisabled={impact.status !== "ready"}
           onConfirm={() =>

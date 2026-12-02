@@ -55,10 +55,9 @@ export function TaskHeaderActions({
   const impact = useDeletionImpact(deleteOpen, () => getTaskDeletionImpact(taskId));
   // Subtasks, comments, attachments and logged time are all deleted along
   // with the task now (050, 056), shown below so nothing disappears as a
-  // surprise. A descendant named in a daily report or meeting follow-up is
-  // the one remaining guard, enforced only by the database (no FK to catch
-  // it) and not reflected here; deleteTask below surfaces it as an error if
-  // it's ever hit, and the task is cancelled instead.
+  // surprise. A descendant named in a daily report or meeting follow-up no
+  // longer blocks deletion either (060) -- the database removes it from
+  // that reference instead, so there is nothing left to disclose here.
   const descendantCount = impact.status === "ready" ? impact.data.subtasks : 0;
 
   return (
@@ -109,8 +108,8 @@ export function TaskHeaderActions({
         title={`Delete “${title}”?`}
         description={
           descendantCount
-            ? `This task and all ${descendantCount} of its subtask${descendantCount === 1 ? "" : "s"} will be permanently deleted, along with any comments, attachments and logged time. Assigned people are not affected. A task named in a daily report or meeting follow-up cannot be deleted.`
-            : "This task will be permanently deleted, along with any comments, attachments and logged time. Assigned people are not affected. A task named in a daily report or meeting follow-up cannot be deleted."
+            ? `This task and all ${descendantCount} of its subtask${descendantCount === 1 ? "" : "s"} will be permanently deleted, along with any comments, attachments and logged time. Assigned people are not affected.`
+            : "This task will be permanently deleted, along with any comments, attachments and logged time. Assigned people are not affected."
         }
         pending={pending}
         confirmDisabled={impact.status !== "ready"}

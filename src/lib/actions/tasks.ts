@@ -323,9 +323,10 @@ export async function getTaskDeletionImpact(taskId: string): Promise<ActionResul
 
 /**
  * Deletes a task and its whole subtask subtree, along with their comments,
- * attachments and time entries (056). Refused only when the task or a
- * descendant is named in a daily report or meeting follow-up -- those have
- * no foreign key to a task, so cancelling is still the way to retire it then.
+ * attachments and time entries (056). If the task or a descendant is named
+ * in a daily report or meeting follow-up, that reference is removed instead
+ * of blocking the delete (060) -- those columns have no foreign key to a
+ * task, so this is what keeps nothing dangling there.
  */
 export async function deleteTask(taskId: string): Promise<ActionResult> {
   const actor = await getActor();
@@ -382,9 +383,10 @@ export async function getBulkTaskDeletionImpact(taskIds: string[]): Promise<Acti
 /**
  * Deletes every selected task (and, per task, its own subtask subtree,
  * comments, attachments and time entries -- same rules as deleteTask). RLS
- * silently skips any task the caller isn't allowed to delete; the whole
- * statement is refused, deleting nothing, if any selected task or descendant
- * is named in a daily report or meeting follow-up (same as a single delete).
+ * silently skips any task the caller isn't allowed to delete. Any selected
+ * task or descendant named in a daily report or meeting follow-up has that
+ * reference removed instead of blocking the delete (060, same as a single
+ * delete).
  */
 export async function bulkDeleteTasks(taskIds: string[]): Promise<ActionResult<{ deleted: number }>> {
   const actor = await getActor();

@@ -133,6 +133,23 @@ function toSummary(row: TaskSummaryRow, counts?: Map<string, { total: number; do
   };
 }
 
+/**
+ * Direct subtasks' statuses, embedded in the list queries so their progress
+ * arrives with the tasks instead of in a second round trip. Embedded rows are
+ * RLS-scoped exactly like the separate query in subtaskCounts.
+ */
+const SUBTASK_STATUS_EMBED = "subtasks:tasks!parent_task_id(status)";
+
+/** Counts from SUBTASK_STATUS_EMBED, matching subtaskCounts (cancelled subtasks are left out). */
+function embeddedSubtaskCounts(rows: (TaskSummaryRow & { subtasks?: { status: TaskStatus }[] | null })[]) {
+  const counts = new Map<string, { total: number; done: number }>();
+  for (const r of rows) {
+    const live = (Array.isArray(r.subtasks) ? r.subtasks : []).filter((c) => c.status !== "CANCELLED");
+    if (live.length) counts.set(r.id, { total: live.length, done: live.filter((c) => c.status === "COMPLETED").length });
+  }
+  return counts;
+}
+
 /** Direct-subtask completion counts for the given parents (RLS-scoped). */
 async function subtaskCounts(parentIds: string[]) {
   const counts = new Map<string, { total: number; done: number }>();
@@ -202,7 +219,7 @@ function filteredTasks(supabase: Supabase, filters: TaskFilters, options?: { cou
   // Assignee filters run in the database as inner joins on task_assignees
   // (still subject to its RLS), instead of shipping task-id lists in the URL.
   const assignee = assigneeFilters(filters);
-  const select = [TASK_SUMMARY_SELECT, ...assignee.embeds].join(",");
+  const select = [TASK_SUMMARY_SELECT, SUBTASK_STATUS_EMBED, ...assignee.embeds].join(",");
   let query = supabase.from("tasks").select(select, options);
   query = filters.workspaceIds ? query.in("workspace_id", filters.workspaceIds) : query.eq("workspace_id", filters.workspaceId);
   for (const c of assignee.conditions) {
@@ -251,7 +268,7 @@ export async function listTasks(filters: TaskFilters): Promise<TaskSummary[]> {
   }, "Failed to load tasks");
 
   const sorted = sortTaskRows(rows, filters.sort);
-  const counts = await subtaskCounts(sorted.map((r) => r.id));
+  const counts = embeddedSubtaskCounts(sorted);
   return sorted.map((r) => toSummary(r, counts));
 }
 
@@ -311,7 +328,7 @@ export async function listTasksPage(
     throw new Error("Failed to load tasks");
   }
   const rows = (data ?? []) as unknown as TaskSummaryRow[];
-  const counts = await subtaskCounts(rows.map((r) => r.id));
+  const counts = embeddedSubtaskCounts(rows);
   const total = count ?? rows.length;
   return {
     tasks: rows.map((r) => toSummary(r, counts)),

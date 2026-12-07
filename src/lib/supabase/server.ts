@@ -47,6 +47,6 @@ const tracedFetch: typeof fetch = async (input, init) => {
   const started = performance.now();
   const response = await fetch(input, init);
   const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url);
-  console.log(`[perf] ${init?.method ?? "GET"} ${url.pathname} ${Math.round(performance.now() - started)}ms`);
+  console.log(`[perf] @${Math.round(started)} ${init?.method ?? "GET"} ${url.pathname} ${Math.round(performance.now() - started)}ms`);
   return response;
 };

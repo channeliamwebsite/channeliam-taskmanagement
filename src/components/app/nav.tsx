@@ -23,6 +23,9 @@ import {
   Settings,
   Sun,
   Users,
+  Workflow,
+  Timer,
+  Send,
   type LucideIcon,
 } from "lucide-react";
 import Link from "next/link";
@@ -56,6 +59,9 @@ const ICONS = {
   teamattendance: ClipboardCheck,
   employees: Contact,
   holidays: CalendarHeart,
+  workflow: Workflow,
+  turnaround: Timer,
+  publishing: Send,
 } satisfies Record<string, LucideIcon>;
 
 export type NavItem = { href: string; label: string; icon: keyof typeof ICONS; badge?: number };

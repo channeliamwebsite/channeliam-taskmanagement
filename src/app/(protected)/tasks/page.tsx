@@ -90,9 +90,14 @@ export default async function TasksPage({ searchParams }: PageProps<"/tasks">) {
   // Open tasks by default; "Any status" (status=all) or a chosen status searches history.
   const statusFilter = isTaskStatus(status) ? status : undefined;
   const page = Number(get("page") ?? "1");
+  // "My tasks" (scope=mine, no other assignee chosen): everything assigned to
+  // me in every workspace I belong to -- all clients in one place (2.0).
+  // RLS still scopes every row; other scopes are unchanged.
+  const mineEverywhere = scope === "mine" && !(assignee && UUID.test(assignee));
+  const myWorkspaceIds = mineEverywhere ? (await getMyWorkspaces()).map((w) => w.id) : [];
   const { tasks, total, page: currentPage, pageCount } = await listTasksPage({
     workspaceId: workspace.id,
-    workspaceIds: isCompanyWideReader ? departmentWorkspaceIds : undefined,
+    workspaceIds: mineEverywhere && myWorkspaceIds.length ? myWorkspaceIds : isCompanyWideReader ? departmentWorkspaceIds : undefined,
     projectId: project && UUID.test(project) ? project : undefined,
     projectIds: clientProjectIds,
     assigneeId: assignee && UUID.test(assignee) ? assignee : scope === "mine" ? userId : undefined,

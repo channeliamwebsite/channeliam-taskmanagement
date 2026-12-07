@@ -1,0 +1,227 @@
+"use client";
+
+import { Loader2, Plus, Trash2 } from "lucide-react";
+import { useRouter } from "next/navigation";
+import { useMemo, useState, useTransition, type FormEvent } from "react";
+import { toast } from "sonner";
+
+import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { NativeSelect } from "@/components/ui/native-select";
+import { Textarea } from "@/components/ui/textarea";
+import { createWorkItem } from "@/lib/actions/workflow";
+import { PRIORITIES, PRIORITY_LABELS, type Priority } from "@/lib/domain";
+import {
+  DEPARTMENT_FOR_WORKFLOW,
+  DESTINATIONS,
+  DESTINATION_LABELS,
+  STAGE_KINDS,
+  STAGE_LABELS,
+  STAGE_TEMPLATES,
+  WORKFLOW_LABELS,
+  WORKFLOW_TYPES,
+  type Destination,
+  type StageKind,
+  type WorkflowType,
+} from "@/lib/workflow";
+
+export type MemberOption = { userId: string; name: string; workspaceIds: string[]; departmentId: string | null };
+export type ProjectOption = { id: string; name: string; clientName: string | null; workspaceId: string; workspaceName: string };
+export type DepartmentOption = { id: string; code: "NEWS" | "CREATIVE" | "DIGITAL"; name: string };
+
+type StageDraft = { kind: StageKind; title: string; assigneeId: string; dueDate: string };
+type PubDraft = { enabled: boolean; assigneeId: string; scheduledAt: string };
+
+const emptyPubs = (): Record<Destination, PubDraft> => ({
+  WEBSITE: { enabled: true, assigneeId: "", scheduledAt: "" },
+  INSTAGRAM: { enabled: true, assigneeId: "", scheduledAt: "" },
+  FACEBOOK: { enabled: false, assigneeId: "", scheduledAt: "" },
+});
+
+/** One form: item + parallel stages + publishing plan, saved in one transaction. */
+export function NewWorkItemButton({
+  defaultType,
+  members,
+  projects,
+  departments,
+  currentUserId,
+}: {
+  defaultType: WorkflowType;
+  members: MemberOption[];
+  projects: ProjectOption[];
+  departments: DepartmentOption[];
+  currentUserId: string;
+}) {
+  const router = useRouter();
+  const [open, setOpen] = useState(false);
+  const [type, setType] = useState<WorkflowType>(defaultType);
+  const [title, setTitle] = useState("");
+  const [description, setDescription] = useState("");
+  const [projectId, setProjectId] = useState(projects[0]?.id ?? "");
+  const [ownerId, setOwnerId] = useState(currentUserId);
+  const [priority, setPriority] = useState<Priority>("MEDIUM");
+  const [dueDate, setDueDate] = useState("");
+  const [stages, setStages] = useState<StageDraft[]>(STAGE_TEMPLATES[defaultType].map((s) => ({ ...s, assigneeId: "", dueDate: "" })));
+  const [pubs, setPubs] = useState(emptyPubs);
+  const [error, setError] = useState<string | null>(null);
+  const [pending, start] = useTransition();
+
+  const project = projects.find((p) => p.id === projectId);
+  // Only people who can be assigned in the chosen project's workspace (the
+  // database checks again; cross-department people need project access).
+  const eligible = useMemo(() => (project ? members.filter((m) => m.workspaceIds.includes(project.workspaceId)) : members), [members, project]);
+  const deptOf = (id: string) => members.find((m) => m.userId === id)?.departmentId ?? null;
+
+  function reset(next: WorkflowType) {
+    setType(next);
+    setStages(STAGE_TEMPLATES[next].map((s) => ({ ...s, assigneeId: "", dueDate: "" })));
+    setPubs(emptyPubs());
+  }
+
+  function onSubmit(e: FormEvent) {
+    e.preventDefault();
+    setError(null);
+    if (!title.trim()) return setError("Title is required.");
+    if (!projectId) return setError("Choose a client project.");
+    if (stages.some((s) => !s.title.trim() || !s.assigneeId)) return setError("Every stage needs a title and an owner.");
+    const chosen = DESTINATIONS.filter((d) => pubs[d].enabled);
+    start(async () => {
+      const r = await createWorkItem({
+        workflowType: type,
+        title,
+        description,
+        projectId,
+        ownerId,
+        departmentId: departments.find((d) => d.code === DEPARTMENT_FOR_WORKFLOW[type])?.id ?? null,
+        priority,
+        dueDate: dueDate || null,
+        stages: stages.map((s) => ({ title: s.title, kind: s.kind, assigneeId: s.assigneeId, departmentId: deptOf(s.assigneeId), dueDate: s.dueDate || null })),
+        publications: chosen.map((d) => ({
+          destination: d,
+          assigneeId: pubs[d].assigneeId || null,
+          scheduledAt: pubs[d].scheduledAt ? new Date(pubs[d].scheduledAt).toISOString() : null,
+        })),
+      });
+      if (!r.ok) return setError(r.error);
+      toast.success("Item created");
+      setOpen(false);
+      setTitle("");
+      setDescription("");
+      router.push(`/workflow/${r.data.id}`);
+    });
+  }
+
+  const people = (value: string, onChange: (v: string) => void, label: string, allowEmpty = false) => (
+    <NativeSelect value={value} onChange={(e) => onChange(e.target.value)} aria-label={label} className="h-9">
+      <option value="">{allowEmpty ? "Item coordinator (default)" : "Choose…"}</option>
+      {eligible.map((m) => (
+        <option key={m.userId} value={m.userId}>{m.name}</option>
+      ))}
+    </NativeSelect>
+  );
+
+  return (
+    <>
+      <Button className="h-9" onClick={() => setOpen(true)} disabled={!projects.length}>
+        <Plus aria-hidden="true" /> New item
+      </Button>
+      <Dialog open={open} onOpenChange={setOpen}>
+        <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-2xl">
+          <DialogHeader>
+            <DialogTitle>New workflow item</DialogTitle>
+            <DialogDescription>Tracked from receipt to verified publishing. Stages run in parallel; each has one accountable owner.</DialogDescription>
+          </DialogHeader>
+          <form onSubmit={onSubmit} className="grid gap-4" noValidate>
+            {error ? <p role="alert" className="rounded-lg bg-destructive/10 px-3 py-2 text-sm text-destructive">{error}</p> : null}
+            <div className="grid gap-3 sm:grid-cols-3">
+              <div className="grid gap-1.5">
+                <Label htmlFor="wf-type">Workflow</Label>
+                <NativeSelect id="wf-type" value={type} onChange={(e) => reset(e.target.value as WorkflowType)} className="h-9">
+                  {WORKFLOW_TYPES.map((t) => <option key={t} value={t}>{WORKFLOW_LABELS[t]}</option>)}
+                </NativeSelect>
+              </div>
+              <div className="grid gap-1.5 sm:col-span-2">
+                <Label htmlFor="wf-project">Client / project</Label>
+                <NativeSelect id="wf-project" value={projectId} onChange={(e) => setProjectId(e.target.value)} className="h-9">
+                  {projects.map((p) => (
+                    <option key={p.id} value={p.id}>{p.clientName ? `${p.clientName} · ${p.name}` : `${p.name} (internal)`} — {p.workspaceName}</option>
+                  ))}
+                </NativeSelect>
+              </div>
+            </div>
+            <div className="grid gap-1.5">
+              <Label htmlFor="wf-title">Title</Label>
+              <Input id="wf-title" value={title} onChange={(e) => setTitle(e.target.value)} maxLength={500} className="h-9" autoFocus />
+            </div>
+            <div className="grid gap-1.5">
+              <Label htmlFor="wf-desc">Brief</Label>
+              <Textarea id="wf-desc" value={description} onChange={(e) => setDescription(e.target.value)} rows={2} maxLength={20000} />
+            </div>
+            <div className="grid gap-3 sm:grid-cols-3">
+              <div className="grid gap-1.5">
+                <Label>Coordinator</Label>
+                {people(ownerId, setOwnerId, "Coordinator")}
+              </div>
+              <div className="grid gap-1.5">
+                <Label htmlFor="wf-priority">Priority</Label>
+                <NativeSelect id="wf-priority" value={priority} onChange={(e) => setPriority(e.target.value as Priority)} className="h-9">
+                  {PRIORITIES.map((p) => <option key={p} value={p}>{PRIORITY_LABELS[p]}</option>)}
+                </NativeSelect>
+              </div>
+              <div className="grid gap-1.5">
+                <Label htmlFor="wf-due">Due date</Label>
+                <Input id="wf-due" type="date" value={dueDate} onChange={(e) => setDueDate(e.target.value)} className="h-9" />
+              </div>
+            </div>
+
+            <fieldset className="grid gap-2 rounded-lg border border-border/70 p-3">
+              <legend className="px-1 text-sm font-medium">Production stages (parallel)</legend>
+              {stages.map((s, i) => (
+                <div key={i} className="grid gap-2 sm:grid-cols-[8rem_1fr_1fr_8.5rem_auto] sm:items-center">
+                  <NativeSelect value={s.kind} aria-label="Stage type" className="h-9"
+                    onChange={(e) => setStages((all) => all.map((x, j) => (j === i ? { ...x, kind: e.target.value as StageKind } : x)))}>
+                    {STAGE_KINDS.filter((k) => k !== "PUBLISHING").map((k) => <option key={k} value={k}>{STAGE_LABELS[k]}</option>)}
+                  </NativeSelect>
+                  <Input value={s.title} aria-label="Stage title" placeholder="e.g. Poster, Reel" className="h-9" maxLength={200}
+                    onChange={(e) => setStages((all) => all.map((x, j) => (j === i ? { ...x, title: e.target.value } : x)))} />
+                  {people(s.assigneeId, (v) => setStages((all) => all.map((x, j) => (j === i ? { ...x, assigneeId: v } : x))), "Stage owner")}
+                  <Input type="date" value={s.dueDate} aria-label="Stage due date" className="h-9"
+                    onChange={(e) => setStages((all) => all.map((x, j) => (j === i ? { ...x, dueDate: e.target.value } : x)))} />
+                  <Button type="button" variant="ghost" size="sm" aria-label="Remove stage" onClick={() => setStages((all) => all.filter((_, j) => j !== i))}>
+                    <Trash2 aria-hidden="true" />
+                  </Button>
+                </div>
+              ))}
+              <Button type="button" variant="outline" size="sm" className="w-fit"
+                onClick={() => setStages((all) => [...all, { kind: "CREATIVE", title: "", assigneeId: "", dueDate: "" }])}>
+                <Plus aria-hidden="true" /> Add stage
+              </Button>
+            </fieldset>
+
+            <fieldset className="grid gap-2 rounded-lg border border-border/70 p-3">
+              <legend className="px-1 text-sm font-medium">Publishing (created automatically after approval)</legend>
+              {DESTINATIONS.map((d) => (
+                <div key={d} className="grid gap-2 sm:grid-cols-[8rem_1fr_13rem] sm:items-center">
+                  <label className="flex items-center gap-2 text-sm">
+                    <input type="checkbox" checked={pubs[d].enabled} onChange={(e) => setPubs((p) => ({ ...p, [d]: { ...p[d], enabled: e.target.checked } }))} />
+                    {DESTINATION_LABELS[d]}
+                  </label>
+                  {people(pubs[d].assigneeId, (v) => setPubs((p) => ({ ...p, [d]: { ...p[d], assigneeId: v } })), `${DESTINATION_LABELS[d]} publisher`, true)}
+                  <Input type="datetime-local" value={pubs[d].scheduledAt} aria-label={`${DESTINATION_LABELS[d]} scheduled time`} className="h-9"
+                    onChange={(e) => setPubs((p) => ({ ...p, [d]: { ...p[d], scheduledAt: e.target.value } }))} />
+                </div>
+              ))}
+            </fieldset>
+
+            <DialogFooter>
+              <Button type="button" variant="outline" onClick={() => setOpen(false)} disabled={pending}>Cancel</Button>
+              <Button type="submit" disabled={pending}>{pending ? <Loader2 className="animate-spin" /> : null}Create item</Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+    </>
+  );
+}

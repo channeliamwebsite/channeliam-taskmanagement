@@ -81,6 +81,26 @@ const SAFE_DB_MESSAGES = [
   "still has open assignments in the project",
   "already a member of the project's workspace",
   "Only active employees can be given project access",
+  // TaskManagement 2.0 workflow / publishing (063, 064)
+  "A workflow stage cannot have subtasks",
+  "A stage must belong to a workflow item",
+  "A workflow item must be a top-level task",
+  "Workflow items cannot be created in a personal workspace",
+  "Complete or cancel every stage before completing this item",
+  "Remove the stages before turning off the workflow",
+  "Only the task's manager can change its workflow, stage or department",
+  "Every required publication must be verified before this item is completed",
+  "Record the actual publishing time before completing this publishing task",
+  "The person who published cannot verify their own publication",
+  "Only an Operational Manager or an Admin of this workspace can verify publishing",
+  "Record the publishing before verifying it",
+  "This publication is already verified",
+  "This publication is not available or already",
+  "Only the publisher or the item's manager can record publishing",
+  "Only the item's manager can change the plan",
+  "You don't have permission to hand over this item",
+  "Choose News, Creative or Digital",
+  "Super Admin is read-only",
 ];
 
 /**

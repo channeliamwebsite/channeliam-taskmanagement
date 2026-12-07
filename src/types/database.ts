@@ -484,6 +484,31 @@ export type Database = {
           },
         ]
       }
+      departments: {
+        Row: {
+          code: string
+          created_at: string
+          id: string
+          name: string
+          sort_order: number
+        }
+        Insert: {
+          code?: string
+          created_at?: string
+          id?: string
+          name?: string
+          sort_order?: number
+        }
+        Update: {
+          code?: string
+          created_at?: string
+          id?: string
+          name?: string
+          sort_order?: number
+        }
+        Relationships: [
+        ]
+      }
       hr_employee_identity: {
         Row: {
           aadhaar_last4: string | null
@@ -1131,6 +1156,7 @@ export type Database = {
           avatar_url: string | null
           created_at: string
           department: string | null
+          department_id: string | null
           email: string | null
           full_name: string | null
           id: string
@@ -1146,6 +1172,7 @@ export type Database = {
           avatar_url?: string | null
           created_at?: string
           department?: string | null
+          department_id?: string | null
           email?: string | null
           full_name?: string | null
           id: string
@@ -1160,6 +1187,7 @@ export type Database = {
           avatar_url?: string | null
           created_at?: string
           department?: string | null
+          department_id?: string | null
           email?: string | null
           full_name?: string | null
           id?: string
@@ -1394,6 +1422,75 @@ export type Database = {
           },
         ]
       }
+      task_publications: {
+        Row: {
+          assignee_id: string | null
+          created_at: string
+          created_by: string | null
+          destination: Database["public"]["Enums"]["publish_destination"]
+          id: string
+          is_required: boolean
+          published_at: string | null
+          published_by: string | null
+          published_url: string | null
+          scheduled_at: string | null
+          task_id: string | null
+          updated_at: string
+          verified_at: string | null
+          verified_by: string | null
+          work_item_id: string
+        }
+        Insert: {
+          assignee_id?: string | null
+          created_at?: string
+          created_by?: string | null
+          destination?: Database["public"]["Enums"]["publish_destination"]
+          id?: string
+          is_required?: boolean
+          published_at?: string | null
+          published_by?: string | null
+          published_url?: string | null
+          scheduled_at?: string | null
+          task_id?: string | null
+          updated_at?: string
+          verified_at?: string | null
+          verified_by?: string | null
+          work_item_id?: string
+        }
+        Update: {
+          assignee_id?: string | null
+          created_at?: string
+          created_by?: string | null
+          destination?: Database["public"]["Enums"]["publish_destination"]
+          id?: string
+          is_required?: boolean
+          published_at?: string | null
+          published_by?: string | null
+          published_url?: string | null
+          scheduled_at?: string | null
+          task_id?: string | null
+          updated_at?: string
+          verified_at?: string | null
+          verified_by?: string | null
+          work_item_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "task_publications_work_item_id_fkey"
+            columns: ["work_item_id"]
+            isOneToOne: false
+            referencedRelation: "tasks"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "task_publications_task_id_fkey"
+            columns: ["task_id"]
+            isOneToOne: false
+            referencedRelation: "tasks"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       task_assignees: {
         Row: {
           assigned_at: string
@@ -1576,12 +1673,51 @@ export type Database = {
           },
         ]
       }
+      task_status_history: {
+        Row: {
+          backfilled: boolean
+          changed_at: string
+          changed_by: string | null
+          from_status: Database["public"]["Enums"]["task_status"] | null
+          id: number
+          task_id: string
+          to_status: Database["public"]["Enums"]["task_status"]
+        }
+        Insert: {
+          backfilled?: boolean
+          changed_at?: string
+          changed_by?: string | null
+          from_status?: Database["public"]["Enums"]["task_status"] | null
+          id?: number
+          task_id?: string
+          to_status?: Database["public"]["Enums"]["task_status"]
+        }
+        Update: {
+          backfilled?: boolean
+          changed_at?: string
+          changed_by?: string | null
+          from_status?: Database["public"]["Enums"]["task_status"] | null
+          id?: number
+          task_id?: string
+          to_status?: Database["public"]["Enums"]["task_status"]
+        }
+        Relationships: [
+          {
+            foreignKeyName: "task_status_history_task_id_fkey"
+            columns: ["task_id"]
+            isOneToOne: false
+            referencedRelation: "tasks"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       tasks: {
         Row: {
           actual_hours: number
           completed_at: string | null
           created_at: string
           created_by: string | null
+          department_id: string | null
           description: string | null
           due_at: string | null
           due_date: string | null
@@ -1595,11 +1731,13 @@ export type Database = {
           recurring_schedule_id: string | null
           scheduled_date: string | null
           scheduled_time: string | null
+          stage_kind: Database["public"]["Enums"]["workflow_stage_kind"] | null
           start_date: string | null
           status: Database["public"]["Enums"]["task_status"]
           task_type: Database["public"]["Enums"]["task_type"]
           title: string
           updated_at: string
+          workflow_type: Database["public"]["Enums"]["workflow_type"]
           workspace_id: string
         }
         ComputedFields: never
@@ -1608,6 +1746,7 @@ export type Database = {
           completed_at?: string | null
           created_at?: string
           created_by?: string | null
+          department_id?: string | null
           description?: string | null
           due_at?: string | null
           due_date?: string | null
@@ -1621,11 +1760,13 @@ export type Database = {
           recurring_schedule_id?: string | null
           scheduled_date?: string | null
           scheduled_time?: string | null
+          stage_kind?: Database["public"]["Enums"]["workflow_stage_kind"] | null
           start_date?: string | null
           status?: Database["public"]["Enums"]["task_status"]
           task_type?: Database["public"]["Enums"]["task_type"]
           title: string
           updated_at?: string
+          workflow_type?: Database["public"]["Enums"]["workflow_type"]
           workspace_id: string
         }
         Update: {
@@ -1633,6 +1774,7 @@ export type Database = {
           completed_at?: string | null
           created_at?: string
           created_by?: string | null
+          department_id?: string | null
           description?: string | null
           due_at?: string | null
           due_date?: string | null
@@ -1646,11 +1788,13 @@ export type Database = {
           recurring_schedule_id?: string | null
           scheduled_date?: string | null
           scheduled_time?: string | null
+          stage_kind?: Database["public"]["Enums"]["workflow_stage_kind"] | null
           start_date?: string | null
           status?: Database["public"]["Enums"]["task_status"]
           task_type?: Database["public"]["Enums"]["task_type"]
           title?: string
           updated_at?: string
+          workflow_type?: Database["public"]["Enums"]["workflow_type"]
           workspace_id?: string
         }
         Relationships: [
@@ -1827,7 +1971,17 @@ export type Database = {
       }
     }
     Views: {
-      [_ in never]: never
+      task_status_segments: {
+        Row: {
+          changed_by: string | null
+          ended_at: string | null
+          from_status: Database["public"]["Enums"]["task_status"] | null
+          started_at: string | null
+          status: Database["public"]["Enums"]["task_status"] | null
+          task_id: string | null
+        }
+        Relationships: []
+      }
     }
     Functions: {
       company_department_task_counts: {
@@ -1898,6 +2052,43 @@ export type Database = {
         }
         Returns: string
       }
+      create_work_item: {
+        Args: {
+          p_department_id?: string
+          p_description?: string
+          p_due_date?: string
+          p_owner_id: string
+          p_priority?: Database["public"]["Enums"]["priority_level"]
+          p_project_id: string
+          p_publications?: Json
+          p_stages?: Json
+          p_title: string
+          p_workflow_type: Database["public"]["Enums"]["workflow_type"]
+        }
+        Returns: string
+      }
+      create_workflow_task: {
+        Args: {
+          p_assignee_ids: string[]
+          p_department_id?: string
+          p_description?: string
+          p_due_date?: string
+          p_parent_task_id?: string
+          p_primary_assignee_id?: string
+          p_priority?: Database["public"]["Enums"]["priority_level"]
+          p_project_id: string
+          p_stage_kind?: Database["public"]["Enums"]["workflow_stage_kind"]
+          p_title: string
+          p_workflow_type?: Database["public"]["Enums"]["workflow_type"]
+        }
+        Returns: string
+      }
+      handover_work_item: { Args: { p_work_item: string }; Returns: number }
+      mark_publication_published: {
+        Args: { p_publication: string; p_published_at?: string; p_url?: string }
+        Returns: undefined
+      }
+      verify_publication: { Args: { p_publication: string }; Returns: boolean }
       provision_personal_workspace: {
         Args: { p_name?: string; p_operational_manager_id: string }
         Returns: string
@@ -2087,6 +2278,7 @@ export type Database = {
         | "LEAVE_DECIDED"
         | "REPORT_REMINDER"
       priority_level: "LOW" | "MEDIUM" | "HIGH" | "URGENT"
+      publish_destination: "WEBSITE" | "INSTAGRAM" | "FACEBOOK"
       project_status:
         | "PLANNING"
         | "ACTIVE"
@@ -2119,6 +2311,8 @@ export type Database = {
         | "MEETING"
         | "OTHER"
       user_role: "SUPER_ADMIN" | "OPERATIONAL_MANAGER" | "ADMIN" | "INDIVIDUAL"
+      workflow_stage_kind: "WRITING" | "CREATIVE" | "REVIEW" | "PUBLISHING" | "OTHER"
+      workflow_type: "NONE" | "NEWS" | "CREATIVE" | "DIGITAL"
     }
     CompositeTypes: {
       [_ in never]: never
@@ -2307,6 +2501,7 @@ export const Constants = {
         "REPORT_REMINDER",
       ],
       priority_level: ["LOW", "MEDIUM", "HIGH", "URGENT"],
+      publish_destination: ["WEBSITE", "INSTAGRAM", "FACEBOOK"],
       project_status: [
         "PLANNING",
         "ACTIVE",
@@ -2343,6 +2538,8 @@ export const Constants = {
         "OTHER",
       ],
       user_role: ["SUPER_ADMIN", "OPERATIONAL_MANAGER", "ADMIN", "INDIVIDUAL"],
+      workflow_stage_kind: ["WRITING", "CREATIVE", "REVIEW", "PUBLISHING", "OTHER"],
+      workflow_type: ["NONE", "NEWS", "CREATIVE", "DIGITAL"],
     },
   },
 } as const

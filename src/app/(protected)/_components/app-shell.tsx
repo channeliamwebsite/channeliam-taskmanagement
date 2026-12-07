@@ -52,6 +52,7 @@ export async function AppShell({ children }: { children: ReactNode }) {
     items: [
       { href: "/my-day", label: "My Day", icon: "myday" },
       { href: "/tasks", label: "My Tasks", icon: "tasks" },
+      { href: "/workflow", label: role === "INDIVIDUAL" ? "My Workflow" : "Workflow", icon: "workflow" },
       { href: "/daily-updates", label: "Daily Updates", icon: "dailyupdates" },
       { href: "/calendar", label: "Calendar", icon: "calendar" },
       { href: "/inbox", label: "Inbox", icon: "inbox", badge: notifications.unread },
@@ -72,6 +73,8 @@ export async function AppShell({ children }: { children: ReactNode }) {
     title: "Team",
     items: [
       { href: "/team-today", label: "Team Progress", icon: "teamtoday" },
+      { href: "/workflow/publishing", label: "Publishing Queue", icon: "publishing" },
+      { href: "/analytics", label: "Turnaround", icon: "turnaround" },
       { href: "/attendance", label: "Attendance", icon: "attendance" },
       { href: "/attendance/leave", label: "Leave / WFH", icon: "leave" },
     ],
@@ -103,6 +106,9 @@ export async function AppShell({ children }: { children: ReactNode }) {
       items: [
         { href: "/dashboard", label: "Dashboard", icon: "dashboard" },
         { href: "/team-today", label: "Team Today", icon: "teamtoday" },
+        { href: "/workflow", label: "Workflow", icon: "workflow" },
+        { href: "/workflow/publishing", label: "Publishing Queue", icon: "publishing" },
+        { href: "/analytics", label: "Turnaround", icon: "turnaround" },
         { href: "/team", label: "Employees", icon: "team" },
         { href: "/daily-updates", label: "Daily Updates", icon: "dailyupdates" },
         { href: "/calendar", label: "Calendar", icon: "calendar" },
@@ -157,6 +163,9 @@ export async function AppShell({ children }: { children: ReactNode }) {
         { href: "/attendance", label: "My Attendance", icon: "attendance" },
         { href: "/attendance/leave", label: "Leave Applications", icon: "leave" },
         { href: "/tasks?view=board&scope=all", label: "Task Board", icon: "board" },
+        { href: "/workflow", label: "Workflow", icon: "workflow" },
+        { href: "/workflow/publishing", label: "Publishing Queue", icon: "publishing" },
+        { href: "/analytics", label: "Turnaround", icon: "turnaround" },
         { href: "/dashboard", label: "Dashboard", icon: "dashboard" },
         { href: "/team-today", label: "Team Today", icon: "teamtoday" },
         { href: "/tasks?scope=all", label: "Tasks", icon: "tasks" },

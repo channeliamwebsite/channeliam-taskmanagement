@@ -11,7 +11,7 @@ import { listMeetingLinks, meetingsForPerson } from "@/lib/data/meetings";
 import { listClientOptions } from "@/lib/data/clients";
 import { listProjectOptions } from "@/lib/data/projects";
 import { isCarriedForward, listTasks, toTaskRows, type TaskSummary } from "@/lib/data/tasks";
-import { getWorkspaceMembers, workspaceToday } from "@/lib/data/workspace";
+import { getMyWorkspaces, getWorkspaceMembers, workspaceToday } from "@/lib/data/workspace";
 import { PRIORITY_RANK, addDaysISO, displayName, formatDate, isOverdue } from "@/lib/domain";
 import { isCompletedOn } from "@/lib/scheduling";
 import { uniqueById } from "@/lib/task-query";
@@ -52,10 +52,13 @@ export default async function MyDayPage() {
   // timezone (isCompletedOn below does the exact local-day check), the same
   // bound loadTeamToday already uses for Team Today.
   const recentCompletedAfter = recentCompletedCutoff();
+  // My own work from every workspace I belong to (all clients in one place,
+  // 2.0); RLS still scopes every row.
+  const myWorkspaceIds = (await getMyWorkspaces()).map((w) => w.id);
   const [tasks, meetings, projects, members, clientOptions] = await Promise.all([
     Promise.all([
-      listTasks({ workspaceId: workspace.id, assigneeId: session.user.id, openOnly: true }),
-      listTasks({ workspaceId: workspace.id, assigneeId: session.user.id, status: "COMPLETED", completedAfter: recentCompletedAfter }),
+      listTasks({ workspaceId: workspace.id, workspaceIds: myWorkspaceIds, assigneeId: session.user.id, openOnly: true }),
+      listTasks({ workspaceId: workspace.id, workspaceIds: myWorkspaceIds, assigneeId: session.user.id, status: "COMPLETED", completedAfter: recentCompletedAfter }),
     ]).then(([open, completed]) => uniqueById([...open, ...completed])),
     listMeetingLinks(workspace.id, { activeOnly: true }),
     canAssign ? listProjectOptions(workspace.id) : Promise.resolve([]),

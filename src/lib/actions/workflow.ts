@@ -1,0 +1,201 @@
+"use server";
+
+import { refresh } from "next/cache";
+
+import { isPriority, type Priority } from "@/lib/domain";
+import { isDestination, isStageKind, isWorkflowType, type Destination, type StageKind, type WorkflowType } from "@/lib/workflow";
+
+import { NOT_PERMITTED, cleanText, dbError, fail, getActor, isUuid, ok, parseDate, resolveDefaultProjectId, type ActionResult } from "./shared";
+
+/** Every workflow write refuses Super Admin here AND in the database (RLS + RPC checks). */
+async function writer() {
+  const actor = await getActor();
+  if (!actor.ok) return actor;
+  if (actor.profile.role === "SUPER_ADMIN") return fail("Super Admin is read-only.");
+  return actor;
+}
+
+export type WorkItemInput = {
+  workflowType: WorkflowType;
+  title: string;
+  description?: string | null;
+  projectId?: string | null;
+  workspaceId?: string | null;
+  ownerId: string;
+  departmentId?: string | null;
+  priority?: Priority;
+  dueDate?: string | null;
+  stages: { title: string; kind: StageKind; assigneeId: string; departmentId?: string | null; dueDate?: string | null }[];
+  publications: { destination: Destination; assigneeId?: string | null; scheduledAt?: string | null; isRequired?: boolean }[];
+};
+
+/** Creates the item, its stages and its publishing plan in one transaction (public.create_work_item). */
+export async function createWorkItem(input: WorkItemInput): Promise<ActionResult<{ id: string }>> {
+  const actor = await writer();
+  if (!actor.ok) return actor;
+  if (actor.profile.role === "INDIVIDUAL") return fail(NOT_PERMITTED);
+  if (!isWorkflowType(input.workflowType)) return fail("Choose News, Creative or Digital.");
+  const title = cleanText(input.title, 500);
+  if (!title) return fail("Title is required.");
+  if (!isUuid(input.ownerId)) return fail("Choose who coordinates this item.");
+  const priority = input.priority ?? "MEDIUM";
+  if (!isPriority(priority)) return fail("Invalid priority.");
+  const dueDate = parseDate(input.dueDate);
+  if (dueDate === undefined) return fail("Due date must be valid.");
+  if (input.departmentId && !isUuid(input.departmentId)) return fail("Invalid department.");
+  if (input.stages.length > 12 || input.publications.length > 3) return fail("Too many stages or destinations.");
+
+  const stages = [];
+  for (const s of input.stages) {
+    const t = cleanText(s.title, 200);
+    if (!t || !isStageKind(s.kind) || s.kind === "PUBLISHING" || !isUuid(s.assigneeId)) return fail("Every stage needs a title, a type and an owner.");
+    const due = parseDate(s.dueDate);
+    if (due === undefined) return fail("Stage due dates must be valid.");
+    stages.push({ title: t, kind: s.kind, assignee_id: s.assigneeId, department_id: s.departmentId && isUuid(s.departmentId) ? s.departmentId : null, due_date: due });
+  }
+  const seen = new Set<string>();
+  const publications = [];
+  for (const p of input.publications) {
+    if (!isDestination(p.destination) || seen.has(p.destination)) return fail("Choose each destination once.");
+    seen.add(p.destination);
+    if (p.assigneeId && !isUuid(p.assigneeId)) return fail("Invalid publisher.");
+    const at = p.scheduledAt ? new Date(p.scheduledAt) : null;
+    if (at && Number.isNaN(at.getTime())) return fail("Scheduled time must be valid.");
+    publications.push({ destination: p.destination, assignee_id: p.assigneeId || null, scheduled_at: at?.toISOString() ?? null, is_required: p.isRequired ?? true });
+  }
+
+  let projectId = input.projectId || null;
+  if (projectId !== null && !isUuid(projectId)) return fail("Invalid project.");
+  if (projectId === null) {
+    if (!isUuid(input.workspaceId)) return fail("Choose a project or workspace.");
+    const general = await resolveDefaultProjectId(actor.supabase, input.workspaceId);
+    if (!general.ok) return general;
+    projectId = general.data.id;
+  }
+
+  const { data, error } = await actor.supabase.rpc("create_work_item", {
+    p_project_id: projectId,
+    p_title: title,
+    p_workflow_type: input.workflowType,
+    p_owner_id: input.ownerId,
+    p_department_id: input.departmentId || undefined,
+    p_description: cleanText(input.description, 20000) ?? undefined,
+    p_priority: priority,
+    p_due_date: dueDate ?? undefined,
+    p_stages: stages,
+    p_publications: publications,
+  });
+  if (error || !data) return fail(dbError(error, "Could not create the item."));
+  refresh();
+  return ok({ id: data });
+}
+
+/** Adds one more stage (e.g. a reel next to a poster) to an existing item. */
+export async function addStage(itemId: string, stage: { title: string; kind: StageKind; assigneeId: string; dueDate?: string | null }): Promise<ActionResult> {
+  const actor = await writer();
+  if (!actor.ok) return actor;
+  const title = cleanText(stage.title, 200);
+  if (!isUuid(itemId) || !title || !isStageKind(stage.kind) || stage.kind === "PUBLISHING" || !isUuid(stage.assigneeId)) return fail("Every stage needs a title, a type and an owner.");
+  const due = parseDate(stage.dueDate);
+  if (due === undefined) return fail("Due date must be valid.");
+  const { data: item } = await actor.supabase.from("tasks").select("project_id, priority").eq("id", itemId).maybeSingle();
+  if (!item) return fail(NOT_PERMITTED);
+  const { data: dept } = await actor.supabase.from("profiles").select("department_id").eq("id", stage.assigneeId).maybeSingle();
+  const { error } = await actor.supabase.rpc("create_workflow_task", {
+    p_project_id: item.project_id,
+    p_title: title,
+    p_assignee_ids: [stage.assigneeId],
+    p_primary_assignee_id: stage.assigneeId,
+    p_stage_kind: stage.kind,
+    p_department_id: dept?.department_id ?? undefined,
+    p_parent_task_id: itemId,
+    p_priority: item.priority,
+    p_due_date: due ?? undefined,
+  });
+  if (error) return fail(dbError(error, "Could not add the stage."));
+  refresh();
+  return ok();
+}
+
+/** Reviewer sends a submitted stage back (IN_REVIEW -> IN_PROGRESS); recorded as a revision in status history. */
+export async function requestChanges(stageId: string): Promise<ActionResult> {
+  const actor = await writer();
+  if (!actor.ok) return actor;
+  if (!isUuid(stageId) || actor.profile.role === "INDIVIDUAL") return fail(NOT_PERMITTED);
+  const { data, error } = await actor.supabase.from("tasks").update({ status: "IN_PROGRESS" }).eq("id", stageId).eq("status", "IN_REVIEW").select("id");
+  if (error) return fail(dbError(error, "Could not request changes."));
+  if (!data.length) return fail("This stage is no longer awaiting review.");
+  refresh();
+  return ok();
+}
+
+export async function handoverWorkItem(itemId: string): Promise<ActionResult<{ created: number }>> {
+  const actor = await writer();
+  if (!actor.ok) return actor;
+  if (!isUuid(itemId)) return fail("Invalid item.");
+  const { data, error } = await actor.supabase.rpc("handover_work_item", { p_work_item: itemId });
+  if (error) return fail(dbError(error, "Could not hand over."));
+  refresh();
+  return ok({ created: data ?? 0 });
+}
+
+export async function markPublished(publicationId: string, url: string | null): Promise<ActionResult> {
+  const actor = await writer();
+  if (!actor.ok) return actor;
+  if (!isUuid(publicationId)) return fail("Invalid publication.");
+  const clean = cleanText(url, 2000);
+  if (clean && !/^https?:\/\//i.test(clean)) return fail("The link must start with http:// or https://");
+  const { error } = await actor.supabase.rpc("mark_publication_published", { p_publication: publicationId, p_url: clean ?? undefined });
+  if (error) return fail(dbError(error, "Could not record the publishing."));
+  refresh();
+  return ok();
+}
+
+export async function verifyPublication(publicationId: string): Promise<ActionResult<{ itemCompleted: boolean }>> {
+  const actor = await writer();
+  if (!actor.ok) return actor;
+  if (!isUuid(publicationId) || actor.profile.role === "INDIVIDUAL") return fail("Only an Operational Manager or an Admin can verify publishing.");
+  const { data, error } = await actor.supabase.rpc("verify_publication", { p_publication: publicationId });
+  if (error) return fail(dbError(error, "Could not verify."));
+  refresh();
+  return ok({ itemCompleted: !!data });
+}
+
+export async function updatePublicationPlan(
+  publicationId: string,
+  plan: { assigneeId?: string | null; scheduledAt?: string | null; isRequired?: boolean },
+): Promise<ActionResult> {
+  const actor = await writer();
+  if (!actor.ok) return actor;
+  if (!isUuid(publicationId)) return fail("Invalid publication.");
+  const update: { assignee_id?: string | null; scheduled_at?: string | null; is_required?: boolean } = {};
+  if (plan.assigneeId !== undefined) {
+    if (plan.assigneeId && !isUuid(plan.assigneeId)) return fail("Invalid publisher.");
+    update.assignee_id = plan.assigneeId || null;
+  }
+  if (plan.scheduledAt !== undefined) {
+    const at = plan.scheduledAt ? new Date(plan.scheduledAt) : null;
+    if (at && Number.isNaN(at.getTime())) return fail("Scheduled time must be valid.");
+    update.scheduled_at = at?.toISOString() ?? null;
+  }
+  if (plan.isRequired !== undefined) update.is_required = !!plan.isRequired;
+  const { data, error } = await actor.supabase.from("task_publications").update(update).eq("id", publicationId).select("id");
+  if (error) return fail(dbError(error, "Could not update the publishing plan."));
+  if (!data.length) return fail(NOT_PERMITTED);
+  refresh();
+  return ok();
+}
+
+export async function addPublication(itemId: string, destination: Destination, assigneeId: string | null, scheduledAt: string | null): Promise<ActionResult> {
+  const actor = await writer();
+  if (!actor.ok) return actor;
+  if (!isUuid(itemId) || !isDestination(destination) || (assigneeId && !isUuid(assigneeId))) return fail("Invalid publishing destination.");
+  const at = scheduledAt ? new Date(scheduledAt) : null;
+  if (at && Number.isNaN(at.getTime())) return fail("Scheduled time must be valid.");
+  const { error } = await actor.supabase.from("task_publications").insert({
+    work_item_id: itemId, destination, assignee_id: assigneeId || null, scheduled_at: at?.toISOString() ?? null,
+  });
+  if (error) return fail(dbError(error, "Could not add the destination."));
+  refresh();
+  return ok();
+}

@@ -160,4 +160,9 @@ export const ROUTE_ROLES: Record<string, readonly UserRole[]> = {
   "/hr": ["SUPER_ADMIN"],
   // Client reports (038): super admins and the client's workspace admins.
   "/client-reports": ["SUPER_ADMIN", "ADMIN"],
+  // TaskManagement 2.0: turnaround analytics and the publishing queue are
+  // management views (Super Admin read-only). /workflow itself is open to
+  // every active user (Individuals see their own stages).
+  "/analytics": ["SUPER_ADMIN", "ADMIN", "OPERATIONAL_MANAGER"],
+  "/workflow/publishing": ["SUPER_ADMIN", "ADMIN", "OPERATIONAL_MANAGER"],
 };

@@ -59,17 +59,17 @@ create policy "task_publications: readable with the work item"
          or (task_id is not null and exists (select 1 from public.tasks t where t.id = task_id)));
 create policy "task_publications: managers add"
   on public.task_publications for insert to authenticated
-  with check (not private.is_super_admin()
+  with check (not private.is_company_admin()
               and (private.can_assign_task(work_item_id) or private.can_edit_or_delete_own_task(work_item_id)));
 create policy "task_publications: managers and publishers update"
   on public.task_publications for update to authenticated
-  using (not private.is_super_admin()
+  using (not private.is_company_admin()
          and (exists (select 1 from public.tasks t where t.id = work_item_id)
               or (task_id is not null and exists (select 1 from public.tasks t where t.id = task_id))))
-  with check (not private.is_super_admin());
+  with check (not private.is_company_admin());
 create policy "task_publications: managers remove before handover"
   on public.task_publications for delete to authenticated
-  using (task_id is null and not private.is_super_admin()
+  using (task_id is null and not private.is_company_admin()
          and (private.can_assign_task(work_item_id) or private.can_edit_or_delete_own_task(work_item_id)));
 
 -- -----------------------------------------------------------------------------
@@ -290,7 +290,7 @@ returns integer
 language plpgsql security definer set search_path = ''
 as $$
 begin
-  if (select auth.uid()) is null or private.is_super_admin()
+  if (select auth.uid()) is null or private.is_company_admin()
      or not (private.can_assign_task(p_work_item) or private.can_edit_or_delete_own_task(p_work_item)) then
     raise exception 'You don''t have permission to hand over this item' using errcode = '42501';
   end if;

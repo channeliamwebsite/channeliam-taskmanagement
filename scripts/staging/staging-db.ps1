@@ -6,18 +6,23 @@
   Steps (one hidden password prompt per run; nothing is stored):
     baseline  read-only: migration level, table sizes, top pg_stat_statements
     tests     run every supabase/tests/database/*.test.sql (each rolls back)
-    apply     apply 062, 063, 064 -- each file + its schema_migrations row in
-              ONE transaction (ON_ERROR_STOP); stops at the first failure
+    apply     apply every pending migration up to 064 in order -- each file +
+              its schema_migrations row in ONE transaction; stops at the first failure
     rollback  run supabase/rollbacks/064..062 (only with -Confirm "ROLLBACK STAGING")
-    all       baseline -> tests (before) -> apply -> tests (after) -> compare
+    redo      rollback 064..062, re-apply them, re-run tests and compare with the
+              last saved "before" results (only with -Confirm "ROLLBACK STAGING")
+    all       baseline -> apply up to 061 -> tests (before) -> apply 062-064
+              -> tests (after) -> compare
   Refuses any host/user that is not the staging project. Logs go to
   %USERPROFILE%\TaskManagement-Backups\staging-workflow-2.0\ (never the repo).
 #>
 param(
-  [ValidateSet("baseline", "tests", "apply", "rollback", "all")][string]$Step = "all",
+  [ValidateSet("baseline", "tests", "apply", "rollback", "redo", "all")][string]$Step = "all",
   [string]$Confirm = ""
 )
-$ErrorActionPreference = "Stop"
+# psql writes notices/errors to stderr; PowerShell 5.1 would turn those into
+# terminating errors under "Stop". Exit codes are checked explicitly instead.
+$ErrorActionPreference = "Continue"
 $Ref = "zjldhnfsjdnpeolqxqmc"
 $root = Resolve-Path (Join-Path $PSScriptRoot "..\..")
 $logDir = Join-Path $env:USERPROFILE "TaskManagement-Backups\staging-workflow-2.0"
@@ -33,12 +38,12 @@ $env:PGUSER = "postgres.$Ref"; $env:PGDATABASE = "postgres"; $env:PGPORT = "5432
 $env:PGAPPNAME = "staging-workflow-2.0"
 
 $hostOk = $null
-foreach ($h in @("aws-0-ap-south-1.pooler.supabase.com", "aws-0-ap-northeast-1.pooler.supabase.com", "aws-1-ap-south-1.pooler.supabase.com")) {
+foreach ($h in @("aws-1-eu-west-3.pooler.supabase.com")) {   # staging region (verified 2026-12-07)
   $env:PGHOST = $h
-  $r = & psql -X -At -c "select current_database()" 2>$null
+  $r = & psql -X -At -c "select current_database()" 2>&1 | Select-Object -Last 1
   if ($LASTEXITCODE -eq 0 -and $r -eq "postgres") { $hostOk = $h; break }
 }
-if (-not $hostOk) { throw "Could not connect to staging (wrong password or pooler host)." }
+if (-not $hostOk) { Write-Host "Could not connect to staging: $r"; Remove-Item Env:PGPASSWORD -ErrorAction SilentlyContinue; exit 1 }
 Log "Connected to staging $Ref via $hostOk at $(Get-Date -Format s)"
 
 function Q([string]$sql) { $o = & psql -X -At -v ON_ERROR_STOP=1 -c $sql 2>&1; if ($LASTEXITCODE -ne 0) { throw "SQL failed: $o" }; return $o }
@@ -57,40 +62,50 @@ function Baseline {
 function Run-Tests([string]$label) {
   Log "== Tests ($label)"
   $summary = [ordered]@{}
-  foreach ($f in Get-ChildItem (Join-Path $root "supabase\tests\database") -Filter "*.test.sql" | Sort-Object Name) {
+  # One file at a time: files share fixture ids, so running them concurrently
+  # makes their transactions wait on each other. Timeouts stop a stuck file
+  # from blocking the run (each file is still its own rolled-back transaction).
+  $env:PGOPTIONS = "-c lock_timeout=20s -c statement_timeout=120s"
+  $files = @(Get-ChildItem (Join-Path $root "supabase\tests\database") -Filter "*.test.sql" | Sort-Object Name)
+  foreach ($f in $files) {
     $out = & psql -X -At -f $f.FullName 2>&1 | Out-String
     $notOk = ([regex]::Matches($out, "(?m)^not ok \d+.*$") | ForEach-Object { $_.Value })
     $okCount = ([regex]::Matches($out, "(?m)^ok \d+")).Count
-    $err = ([regex]::Matches($out, "(?m)^psql:.*ERROR:.*$") | Select-Object -First 1 | ForEach-Object { $_.Value })
-    $state = if ($err) { "ERROR" } elseif ($notOk.Count) { "FAIL" } else { "PASS" }
+    # PowerShell 5.1 prefixes redirected stderr lines, so match ERROR anywhere.
+    $err = ([regex]::Matches($out, "(?m)^.*ERROR:.*$") | Select-Object -First 1 | ForEach-Object { $_.Value })
+    $state = if ($err -or ($okCount + $notOk.Count) -eq 0) { "ERROR" } elseif ($notOk.Count) { "FAIL" } else { "PASS" }
     $summary[$f.Name] = "$state ok=$okCount notok=$($notOk.Count)"
     Log ("  {0,-48} {1}" -f $f.Name, $summary[$f.Name])
     foreach ($n in $notOk) { Log "      $n" }
     if ($err) { Log "      $err" }
   }
+  Remove-Item Env:PGOPTIONS -ErrorAction SilentlyContinue
   $summary | ConvertTo-Json | Set-Content (Join-Path $logDir "tests-$label-$stamp.json") -Encoding utf8
   return $summary
 }
 
-function Apply {
-  Log "== Apply 062-064"
-  $level = Q "select max(version) from supabase_migrations.schema_migrations"
-  foreach ($n in @("062", "063", "064")) {
-    $done = Q "select count(*) from supabase_migrations.schema_migrations where version = '$n'"
-    if ($done -eq "1") { Log "  $n already applied -- skipped"; continue }
-    $file = Get-ChildItem (Join-Path $root "supabase\migrations") -Filter "${n}_*.sql" | Select-Object -First 1
+function Apply([int]$UpTo = 64) {
+  Log "== Apply pending migrations up to $("{0:D3}" -f $UpTo)"
+  $level = [int](Q "select coalesce(max(version), '0') from supabase_migrations.schema_migrations where version ~ '^[0-9]{3}$'")
+  $files = Get-ChildItem (Join-Path $root "supabase\migrations") -Filter "*.sql" |
+    Where-Object { $_.Name -match '^(\d{3})_' -and [int]$Matches[1] -gt $level -and [int]$Matches[1] -le $UpTo } | Sort-Object Name
+  foreach ($file in $files) {
+    $n = $file.Name.Substring(0, 3)
     $name = $file.BaseName.Substring(4)
     $tmp = Join-Path $env:TEMP "staging-apply-$n.sql"
     "set lock_timeout = '10s';`n" + (Get-Content $file.FullName -Raw) + "`ninsert into supabase_migrations.schema_migrations (version, name, statements) values ('$n', '$name', array[]::text[]);`n" |
       Set-Content $tmp -Encoding utf8
     $out = & psql -X -v ON_ERROR_STOP=1 --single-transaction -f $tmp 2>&1 | Out-String
+    $code = $LASTEXITCODE
     Remove-Item $tmp -ErrorAction SilentlyContinue
-    if ($LASTEXITCODE -ne 0) { Log $out; throw "Applying $n failed -- rolled back, staging stays at the previous level." }
-    Log "  $n applied"
+    if ($code -ne 0) { Log $out; throw "Applying $n failed -- that migration was rolled back; staging stays at the previous level." }
+    Log "  $n applied ($name)"
   }
-  Log ("Backfill: profiles with department = " + (Q "select count(*) from public.profiles where department_id is not null") +
-       " / with unmatched team = " + (Q "select count(*) from public.profiles where team is not null and department_id is null") +
-       " / status history rows = " + (Q "select count(*) from public.task_status_history"))
+  if ($UpTo -ge 62) {
+    Log ("Backfill: profiles with department = " + (Q "select count(*) from public.profiles where department_id is not null") +
+         " / with unmatched team = " + (Q "select count(*) from public.profiles where team is not null and department_id is null") +
+         " / status history rows = " + (Q "select count(*) from public.task_status_history"))
+  }
 }
 
 function Rollback {
@@ -102,6 +117,22 @@ function Rollback {
   }
 }
 
+function Compare-Results($before, $after) {
+  # A regression is a file that passed before and doesn't now, or one that
+  # fails more checks than before.
+  Log "== Comparison (regressions = newly failing files or more failing checks)"
+  $reg = 0
+  foreach ($k in $after.Keys) {
+    $b = if ($before.Contains($k)) { [string]$before[$k] } else { "(new)" }
+    $nb = if ($b -match 'notok=(\d+)') { [int]$Matches[1] } else { 0 }
+    $na = if ($after[$k] -match 'notok=(\d+)') { [int]$Matches[1] } else { 0 }
+    if (($b -like "PASS*" -and $after[$k] -notlike "PASS*") -or ($b -ne "(new)" -and $na -gt $nb)) {
+      $reg++; Log "  REGRESSION $k : $b -> $($after[$k])"
+    }
+  }
+  Log "Regressions: $reg"
+}
+
 try {
   switch ($Step) {
     "baseline" { Baseline }
@@ -110,16 +141,21 @@ try {
     "rollback" { Rollback }
     "all" {
       Baseline
-      $before = Run-Tests "before"
-      Apply
+      Apply 61                      # catch staging up with production (040-061)
+      $before = Run-Tests "before"  # baseline = production schema
+      Apply 64                      # 062-064
       $after = Run-Tests "after"
-      Log "== Comparison (regressions = PASS before, not PASS after)"
-      $reg = 0
-      foreach ($k in $after.Keys) {
-        $b = if ($before.Contains($k)) { $before[$k] } else { "(new)" }
-        if ($b -like "PASS*" -and $after[$k] -notlike "PASS*") { $reg++; Log "  REGRESSION $k : $b -> $($after[$k])" }
-      }
-      Log "Regressions: $reg"
+      Compare-Results $before $after
+    }
+    "redo" {
+      $prev = Get-ChildItem $logDir -Filter "tests-before-*.json" | Sort-Object Name | Select-Object -Last 1
+      if (-not $prev) { throw "No saved 'before' results; run -Step all first." }
+      $before = @{}; (Get-Content $prev.FullName -Raw | ConvertFrom-Json).PSObject.Properties | ForEach-Object { $before[$_.Name] = $_.Value }
+      Log "Comparing against $($prev.Name)"
+      Rollback
+      Apply 64
+      $after = Run-Tests "after"
+      Compare-Results $before $after
     }
   }
   Log "Log: $log"

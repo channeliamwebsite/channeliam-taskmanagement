@@ -33,7 +33,7 @@ insert into public.departments (code, name, sort_order) values
 alter table public.departments enable row level security;
 grant select on public.departments to authenticated;
 create policy "departments: signed-in users can read"
-  on public.departments for select to authenticated using (true);
+  on public.departments for select to authenticated using ((select auth.uid()) is not null);
 
 -- -----------------------------------------------------------------------------
 -- profiles.department_id (+ two-way sync with team)

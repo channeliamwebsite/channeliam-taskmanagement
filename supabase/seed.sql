@@ -9,6 +9,7 @@
 --   admin2@example.test      ADMIN
 --   individual@example.test  INDIVIDUAL
 --   inactive@example.test    INDIVIDUAL, deactivated
+--   om@example.test          OPERATIONAL_MANAGER (added at the end of this file)
 -- =============================================================================
 
 do $$
@@ -69,3 +70,32 @@ insert into public.workspace_members (workspace_id, user_id, can_create_projects
   ('00000000-0000-4000-8000-0000000000a1', '00000000-0000-4000-8000-000000000003', false),
   ('00000000-0000-4000-8000-0000000000a1', '00000000-0000-4000-8000-000000000004', false),
   ('00000000-0000-4000-8000-0000000000a1', '00000000-0000-4000-8000-000000000005', false);
+
+-- Operational Manager test account (TaskManagement 2.0 local testing; same password).
+--   om@example.test  OPERATIONAL_MANAGER, member of Demo Workspace
+do $$
+begin
+  if not exists (select 1 from auth.users where id = '00000000-0000-4000-8000-000000000006') then
+    insert into auth.users (
+      instance_id, id, aud, role, email, encrypted_password, email_confirmed_at,
+      raw_app_meta_data, raw_user_meta_data, created_at, updated_at,
+      confirmation_token, recovery_token, email_change, email_change_token_new,
+      email_change_token_current, phone_change, phone_change_token, reauthentication_token
+    ) values (
+      '00000000-0000-0000-0000-000000000000', '00000000-0000-4000-8000-000000000006',
+      'authenticated', 'authenticated', 'om@example.test',
+      extensions.crypt('LocalDev-Password-1', extensions.gen_salt('bf')), now(),
+      '{"provider":"email","providers":["email"]}', '{"full_name":"Olive Ops"}',
+      now(), now(), '', '', '', '', '', '', '', ''
+    );
+    insert into auth.identities (id, user_id, provider_id, identity_data, provider, last_sign_in_at, created_at, updated_at)
+    values (gen_random_uuid(), '00000000-0000-4000-8000-000000000006', '00000000-0000-4000-8000-000000000006',
+            '{"sub":"00000000-0000-4000-8000-000000000006","email":"om@example.test","email_verified":true}',
+            'email', now(), now(), now());
+  end if;
+end;
+$$;
+update public.profiles set role = 'OPERATIONAL_MANAGER', team = 'News Desk' where id = '00000000-0000-4000-8000-000000000006';
+insert into public.workspace_members (workspace_id, user_id, can_create_projects)
+values ('00000000-0000-4000-8000-0000000000a1', '00000000-0000-4000-8000-000000000006', false)
+on conflict do nothing;

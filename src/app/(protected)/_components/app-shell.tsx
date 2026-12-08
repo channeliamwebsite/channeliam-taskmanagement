@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 
-import { MobileNav, Sidebar, type NavItem, type NavSection } from "@/components/app/nav";
+import { MobileNav, MobileNavProvider, MobileTabBar, Sidebar, type NavItem, type NavSection } from "@/components/app/nav";
 import { NotificationsMenu, SearchBox, UserMenu, type NotificationItem } from "@/components/app/topbar-menus";
 import { requireSession } from "@/lib/auth/dal";
 import { ROLE_LABELS, getPermissions } from "@/lib/auth/roles";
@@ -52,6 +52,7 @@ export async function AppShell({ children }: { children: ReactNode }) {
     items: [
       { href: "/my-day", label: "My Day", icon: "myday" },
       { href: "/tasks", label: "My Tasks", icon: "tasks" },
+      { href: "/workflow", label: role === "INDIVIDUAL" ? "My Workflow" : "Workflow", icon: "workflow" },
       { href: "/daily-updates", label: "Daily Updates", icon: "dailyupdates" },
       { href: "/calendar", label: "Calendar", icon: "calendar" },
       { href: "/inbox", label: "Inbox", icon: "inbox", badge: notifications.unread },
@@ -72,6 +73,8 @@ export async function AppShell({ children }: { children: ReactNode }) {
     title: "Team",
     items: [
       { href: "/team-today", label: "Team Progress", icon: "teamtoday" },
+      { href: "/workflow/publishing", label: "Publishing Queue", icon: "publishing" },
+      { href: "/analytics", label: "Turnaround", icon: "turnaround" },
       { href: "/attendance", label: "Attendance", icon: "attendance" },
       { href: "/attendance/leave", label: "Leave / WFH", icon: "leave" },
     ],
@@ -103,6 +106,9 @@ export async function AppShell({ children }: { children: ReactNode }) {
       items: [
         { href: "/dashboard", label: "Dashboard", icon: "dashboard" },
         { href: "/team-today", label: "Team Today", icon: "teamtoday" },
+        { href: "/workflow", label: "Workflow", icon: "workflow" },
+        { href: "/workflow/publishing", label: "Publishing Queue", icon: "publishing" },
+        { href: "/analytics", label: "Turnaround", icon: "turnaround" },
         { href: "/team", label: "Employees", icon: "team" },
         { href: "/daily-updates", label: "Daily Updates", icon: "dailyupdates" },
         { href: "/calendar", label: "Calendar", icon: "calendar" },
@@ -157,6 +163,9 @@ export async function AppShell({ children }: { children: ReactNode }) {
         { href: "/attendance", label: "My Attendance", icon: "attendance" },
         { href: "/attendance/leave", label: "Leave Applications", icon: "leave" },
         { href: "/tasks?view=board&scope=all", label: "Task Board", icon: "board" },
+        { href: "/workflow", label: "Workflow", icon: "workflow" },
+        { href: "/workflow/publishing", label: "Publishing Queue", icon: "publishing" },
+        { href: "/analytics", label: "Turnaround", icon: "turnaround" },
         { href: "/dashboard", label: "Dashboard", icon: "dashboard" },
         { href: "/team-today", label: "Team Today", icon: "teamtoday" },
         { href: "/tasks?scope=all", label: "Tasks", icon: "tasks" },
@@ -179,24 +188,48 @@ export async function AppShell({ children }: { children: ReactNode }) {
           ? operationalManagerSections
           : superAdminSections;
   const homeHref = role === "SUPER_ADMIN" ? "/dashboard" : "/my-day";
+  // Phone / tablet bottom bar: the four pages each role opens most; every
+  // other link stays one tap away under "Menu". Only links already in the
+  // role's menu, so this grants nothing new.
+  const inbox: NavItem = { href: "/inbox", label: "Inbox", icon: "inbox", badge: notifications.unread };
+  const quickLinks: NavItem[] =
+    role === "SUPER_ADMIN"
+      ? [
+          { href: "/dashboard", label: "Dashboard", icon: "dashboard" },
+          { href: "/team-today", label: "Team", icon: "teamtoday" },
+          { href: "/workflow", label: "Workflow", icon: "workflow" },
+          inbox,
+        ]
+      : [
+          { href: "/my-day", label: "My Day", icon: "myday" },
+          { href: "/tasks", label: "My Tasks", icon: "tasks" },
+          { href: "/workflow", label: "Workflow", icon: "workflow" },
+          inbox,
+        ];
   const name = displayName({ full_name: session.profile.fullName, email: session.profile.email });
   const roleLabel = ROLE_LABELS[session.profile.role];
 
   return (
-    <div className="flex min-h-svh flex-1 bg-background">
-      <Sidebar sections={sections} roleLabel={roleLabel} homeHref={homeHref} />
-      <div className="flex min-w-0 flex-1 flex-col">
-        <header className="sticky top-0 z-30 flex h-16 items-center gap-3 border-b border-border/80 bg-card/85 px-4 backdrop-blur-md supports-backdrop-filter:bg-card/75 sm:px-6 lg:px-8">
-          <MobileNav sections={sections} roleLabel={roleLabel} homeHref={homeHref} />
-          <SearchBox />
-          <div className="ml-auto flex items-center gap-2 sm:gap-3">
-            <NotificationsMenu items={notifications.list} unread={notifications.unread} />
-            <UserMenu name={name} email={session.profile.email} roleLabel={roleLabel} userId={session.user.id} />
-          </div>
-        </header>
-        <main className="mx-auto w-full max-w-[90rem] flex-1 px-4 py-6 sm:px-6 lg:px-8 lg:py-8">{children}</main>
+    <MobileNavProvider sections={sections} roleLabel={roleLabel} homeHref={homeHref}>
+      <div className="flex min-h-svh flex-1 bg-background">
+        <Sidebar sections={sections} roleLabel={roleLabel} homeHref={homeHref} />
+        <div className="flex min-w-0 flex-1 flex-col">
+          <header className="sticky top-0 z-30 flex h-16 items-center gap-3 border-b border-border/80 bg-card/85 px-[max(1rem,env(safe-area-inset-left))] backdrop-blur-md supports-backdrop-filter:bg-card/75 sm:px-6 lg:px-8">
+            <MobileNav />
+            <SearchBox />
+            <div className="ml-auto flex items-center gap-2 sm:gap-3">
+              <NotificationsMenu items={notifications.list} unread={notifications.unread} />
+              <UserMenu name={name} email={session.profile.email} roleLabel={roleLabel} userId={session.user.id} />
+            </div>
+          </header>
+          {/* Bottom padding below lg keeps the last row clear of the fixed tab bar. */}
+          <main className="mx-auto w-full max-w-[90rem] flex-1 px-4 pt-5 pb-[calc(5.5rem+env(safe-area-inset-bottom))] sm:px-6 sm:pt-6 lg:px-8 lg:py-8">
+            {children}
+          </main>
+        </div>
       </div>
-    </div>
+      <MobileTabBar items={quickLinks} sections={sections} />
+    </MobileNavProvider>
   );
 }
 

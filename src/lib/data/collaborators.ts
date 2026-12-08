@@ -8,7 +8,8 @@ export type Collaborator = { userId: string; name: string; email: string | null;
 
 /**
  * People from other workspaces with access to one project (030). RLS: super
- * admins, admins of the project's workspace and the person themselves.
+ * admins, Operational Managers (065), admins of the project's workspace and
+ * the person themselves.
  */
 export async function listProjectCollaborators(projectId: string): Promise<Collaborator[]> {
   const supabase = await createClient();
@@ -26,7 +27,7 @@ export async function listProjectCollaborators(projectId: string): Promise<Colla
   }));
 }
 
-/** Active employees company-wide (super admins only, RLS 025), for granting access. */
+/** Active employees the caller can see (Operational Managers: department members, 048), for granting access (065). */
 export async function listActiveEmployees(): Promise<{ userId: string; name: string }[]> {
   const supabase = await createClient();
   const { data, error } = await supabase.from("profiles").select("id, full_name, email").eq("is_active", true).order("full_name");

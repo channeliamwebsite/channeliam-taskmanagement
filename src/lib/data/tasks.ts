@@ -8,6 +8,7 @@ import { isCarriedForward as isCarriedForwardPure, taskFlags as taskFlagsPure } 
 import { createClient } from "@/lib/supabase/server";
 import { canAssignTaskAs, canEditOrDeleteOwnTaskAs, canManageTaskAs } from "@/lib/task-permissions";
 import { PAGE_SIZE as PAGE_LIMIT, assigneeFilters, chunk, fetchAllPages, sortTaskRows, taskOrder, type TaskSort } from "@/lib/task-query";
+import { canCompleteDirectly, type StageKind } from "@/lib/workflow";
 import { loadError } from "./errors";
 
 export type AssigneeSummary = {
@@ -36,6 +37,8 @@ export type TaskSummary = {
   /** Set only on a generated occurrence (migration 054); null for every manually-created task. */
   recurringScheduleId: string | null;
   progress: number;
+  /** Workflow stage kind (063); null for every ordinary task and subtask. */
+  stageKind: StageKind | null;
   parentTaskId: string | null;
   projectId: string;
   projectName: string | null;
@@ -55,7 +58,7 @@ export type TaskSummary = {
 
 const TASK_SUMMARY_SELECT = `
   id, title, status, priority, task_type, start_date, scheduled_date, due_date, scheduled_time, due_at,
-  recurring_schedule_id, progress,
+  recurring_schedule_id, progress, stage_kind,
   parent_task_id, project_id, created_by, created_at, updated_at, completed_at,
   project:projects!tasks_project_id_fkey(name, client_id, client_name, client:clients!projects_client_id_fkey(name)),
   assignees:task_assignees!task_assignees_task_id_fkey(
@@ -77,6 +80,7 @@ type TaskSummaryRow = {
   due_at: string | null;
   recurring_schedule_id: string | null;
   progress: number;
+  stage_kind: StageKind | null;
   parent_task_id: string | null;
   project_id: string;
   created_by: string | null;
@@ -108,6 +112,7 @@ function toSummary(row: TaskSummaryRow, counts?: Map<string, { total: number; do
     dueAt: row.due_at,
     recurringScheduleId: row.recurring_schedule_id,
     progress: row.progress,
+    stageKind: row.stage_kind ?? null,
     parentTaskId: row.parent_task_id,
     projectId: row.project_id,
     projectName: row.project?.name ?? null,
@@ -131,6 +136,23 @@ function toSummary(row: TaskSummaryRow, counts?: Map<string, { total: number; do
       }))
       .sort((a, b) => Number(b.isPrimary) - Number(a.isPrimary)),
   };
+}
+
+/**
+ * Direct subtasks' statuses, embedded in the list queries so their progress
+ * arrives with the tasks instead of in a second round trip. Embedded rows are
+ * RLS-scoped exactly like the separate query in subtaskCounts.
+ */
+const SUBTASK_STATUS_EMBED = "subtasks:tasks!parent_task_id(status)";
+
+/** Counts from SUBTASK_STATUS_EMBED, matching subtaskCounts (cancelled subtasks are left out). */
+function embeddedSubtaskCounts(rows: (TaskSummaryRow & { subtasks?: { status: TaskStatus }[] | null })[]) {
+  const counts = new Map<string, { total: number; done: number }>();
+  for (const r of rows) {
+    const live = (Array.isArray(r.subtasks) ? r.subtasks : []).filter((c) => c.status !== "CANCELLED");
+    if (live.length) counts.set(r.id, { total: live.length, done: live.filter((c) => c.status === "COMPLETED").length });
+  }
+  return counts;
 }
 
 /** Direct-subtask completion counts for the given parents (RLS-scoped). */
@@ -202,7 +224,7 @@ function filteredTasks(supabase: Supabase, filters: TaskFilters, options?: { cou
   // Assignee filters run in the database as inner joins on task_assignees
   // (still subject to its RLS), instead of shipping task-id lists in the URL.
   const assignee = assigneeFilters(filters);
-  const select = [TASK_SUMMARY_SELECT, ...assignee.embeds].join(",");
+  const select = [TASK_SUMMARY_SELECT, SUBTASK_STATUS_EMBED, ...assignee.embeds].join(",");
   let query = supabase.from("tasks").select(select, options);
   query = filters.workspaceIds ? query.in("workspace_id", filters.workspaceIds) : query.eq("workspace_id", filters.workspaceId);
   for (const c of assignee.conditions) {
@@ -251,7 +273,7 @@ export async function listTasks(filters: TaskFilters): Promise<TaskSummary[]> {
   }, "Failed to load tasks");
 
   const sorted = sortTaskRows(rows, filters.sort);
-  const counts = await subtaskCounts(sorted.map((r) => r.id));
+  const counts = embeddedSubtaskCounts(sorted);
   return sorted.map((r) => toSummary(r, counts));
 }
 
@@ -311,7 +333,7 @@ export async function listTasksPage(
     throw new Error("Failed to load tasks");
   }
   const rows = (data ?? []) as unknown as TaskSummaryRow[];
-  const counts = await subtaskCounts(rows.map((r) => r.id));
+  const counts = embeddedSubtaskCounts(rows);
   const total = count ?? rows.length;
   return {
     tasks: rows.map((r) => toSummary(r, counts)),
@@ -344,24 +366,30 @@ export type TaskDetail = TaskSummary & {
   parent: { id: string; title: string } | null;
   ancestors: { id: string; title: string }[];
   subtasks: TaskSummary[];
-  permissions: { canManage: boolean; canEdit: boolean; canAssign: boolean; canUpdateStatus: boolean; canDelete: boolean };
+  permissions: { canManage: boolean; canEdit: boolean; canAssign: boolean; canUpdateStatus: boolean; canComplete: boolean; canDelete: boolean };
 };
 
 export const getTask = cache(async (taskId: string, session: Session): Promise<TaskDetail | null> => {
   const supabase = await createClient();
 
-  const { data, error } = await supabase
-    .from("tasks")
-    .select(
-      `${TASK_SUMMARY_SELECT}, description, estimated_hours, actual_hours, workspace_id,
-       creator:profiles!tasks_created_by_fkey(full_name, email),
-       projectInfo:projects!tasks_project_id_fkey(owner_id, created_by)`,
-    )
-    .eq("id", taskId)
-    .maybeSingle();
+  // The task and its direct subtasks only need the id: one round trip, not two.
+  const [{ data, error }, { data: children, error: childError }] = await Promise.all([
+    supabase
+      .from("tasks")
+      .select(
+        `${TASK_SUMMARY_SELECT}, description, estimated_hours, actual_hours, workspace_id,
+         creator:profiles!tasks_created_by_fkey(full_name, email),
+         projectInfo:projects!tasks_project_id_fkey(owner_id, created_by)`,
+      )
+      .eq("id", taskId)
+      .maybeSingle(),
+    supabase.from("tasks").select(TASK_SUMMARY_SELECT).eq("parent_task_id", taskId).order("created_at"),
+  ]);
 
   if (error) throw loadError("Failed to load task", error);
   if (!data) return null;
+  if (childError) throw loadError("Failed to load subtasks", childError);
+  const childRows = children as unknown as TaskSummaryRow[];
 
   const row = data as unknown as TaskSummaryRow & {
     description: string | null;
@@ -372,28 +400,24 @@ export const getTask = cache(async (taskId: string, session: Session): Promise<T
     projectInfo: { owner_id: string | null; created_by: string | null } | null;
   };
 
-  // Ancestor chain (breadcrumb). Hidden ancestors simply end the chain.
-  const ancestors: { id: string; title: string }[] = [];
-  let parentId = row.parent_task_id;
-  for (let depth = 0; parentId && depth < 20; depth++) {
-    const { data: parent } = await supabase
-      .from("tasks")
-      .select("id, title, parent_task_id")
-      .eq("id", parentId)
-      .maybeSingle();
-    if (!parent) break;
-    ancestors.unshift({ id: parent.id, title: parent.title });
-    parentId = parent.parent_task_id;
-  }
-
-  const { data: children, error: childError } = await supabase
-    .from("tasks")
-    .select(TASK_SUMMARY_SELECT)
-    .eq("parent_task_id", taskId)
-    .order("created_at");
-  if (childError) throw loadError("Failed to load subtasks", childError);
-  const childRows = children as unknown as TaskSummaryRow[];
-  const counts = await subtaskCounts([row.id, ...childRows.map((c) => c.id)]);
+  // Ancestor chain (breadcrumb), fetched while the subtask counts load.
+  // Hidden ancestors simply end the chain.
+  const loadAncestors = async () => {
+    const chain: { id: string; title: string }[] = [];
+    let parentId = row.parent_task_id;
+    for (let depth = 0; parentId && depth < 20; depth++) {
+      const { data: parent } = await supabase
+        .from("tasks")
+        .select("id, title, parent_task_id")
+        .eq("id", parentId)
+        .maybeSingle();
+      if (!parent) break;
+      chain.unshift({ id: parent.id, title: parent.title });
+      parentId = parent.parent_task_id;
+    }
+    return chain;
+  };
+  const [ancestors, counts] = await Promise.all([loadAncestors(), subtaskCounts([row.id, ...childRows.map((c) => c.id)])]);
 
   const summary = toSummary(row, counts);
   const userId = session.user.id;
@@ -428,6 +452,8 @@ export const getTask = cache(async (taskId: string, session: Session): Promise<T
       canEdit,
       canAssign,
       canUpdateStatus: canEdit || isAssignee,
+      // Workflow stages: only an approver completes a production stage (063).
+      canComplete: (canEdit || isAssignee) && canCompleteDirectly(summary.stageKind, role, canAssign || canEdit),
       // Mirrors the "tasks: creators can delete their own tasks" policy (045):
       // creator-only, AND-ed with manage rights. No Super Admin branch.
       canDelete: row.created_by === userId && canEdit,
@@ -491,37 +517,47 @@ export async function getParentCandidates(projectId: string, excludeTaskId?: str
 export function toTaskRows(tasks: TaskSummary[], session: Session, today = todayISO()) {
   const userId = session.user.id;
   const role = session.profile.role;
-  return tasks.map((t) => ({
-    id: t.id,
-    title: t.title,
-    status: t.status,
-    priority: t.priority,
-    scheduledDate: t.scheduledDate,
-    dueDate: t.dueDate,
-    scheduledTime: t.scheduledTime,
-    dueAt: t.dueAt,
-    progress: t.progress,
-    parentTaskId: t.parentTaskId,
-    projectName: t.projectName,
-    clientName: t.clientName,
-    subtaskTotal: t.subtaskTotal,
-    subtaskDone: t.subtaskDone,
-    assignees: t.assignees.map((a) => ({ userId: a.userId, name: a.fullName || a.email || "Unknown user" })),
-    flags: taskFlags(t, today),
-    canUpdateStatus:
+  return tasks.map((t) => {
+    const isAssignee = t.assignees.some((a) => a.userId === userId);
+    const canUpdateStatus =
       role === "SUPER_ADMIN" ||
-      t.assignees.some((a) => a.userId === userId) ||
+      isAssignee ||
       (role === "ADMIN" && (t.createdBy === userId || t.assignees.some((a) => a.assignedBy === userId))) ||
       // Mirrors canEditOrDeleteOwnTaskAs (045): Operational Manager only for
       // tasks it personally created.
-      (role === "OPERATIONAL_MANAGER" && t.createdBy === userId),
-    // Mirrors the "tasks: creators can delete their own tasks" RLS policy
-    // (045): creator-only, and only Admin/Operational Manager ever have
-    // delete rights at all (same as getTask's own canDelete, which also
-    // checks canEditOrDeleteOwnTaskAs -- redundant here, since createdBy ===
-    // userId alone already satisfies that function for both roles).
-    canDelete: (role === "ADMIN" || role === "OPERATIONAL_MANAGER") && t.createdBy === userId,
-  }));
+      (role === "OPERATIONAL_MANAGER" && t.createdBy === userId);
+    // Workflow stages (063): best-effort hint -- an Operational Manager, or an
+    // Admin on the stage, may approve; Individuals never (the database decides).
+    const approver =
+      role === "OPERATIONAL_MANAGER" ||
+      (role === "ADMIN" && (isAssignee || t.createdBy === userId || t.assignees.some((a) => a.assignedBy === userId)));
+    return {
+      id: t.id,
+      title: t.title,
+      status: t.status,
+      priority: t.priority,
+      scheduledDate: t.scheduledDate,
+      dueDate: t.dueDate,
+      scheduledTime: t.scheduledTime,
+      dueAt: t.dueAt,
+      progress: t.progress,
+      parentTaskId: t.parentTaskId,
+      projectName: t.projectName,
+      clientName: t.clientName,
+      subtaskTotal: t.subtaskTotal,
+      subtaskDone: t.subtaskDone,
+      assignees: t.assignees.map((a) => ({ userId: a.userId, name: a.fullName || a.email || "Unknown user" })),
+      flags: taskFlags(t, today),
+      canUpdateStatus,
+      canComplete: canUpdateStatus && canCompleteDirectly(t.stageKind, role, approver),
+      // Mirrors the "tasks: creators can delete their own tasks" RLS policy
+      // (045): creator-only, and only Admin/Operational Manager ever have
+      // delete rights at all (same as getTask's own canDelete, which also
+      // checks canEditOrDeleteOwnTaskAs -- redundant here, since createdBy ===
+      // userId alone already satisfies that function for both roles).
+      canDelete: (role === "ADMIN" || role === "OPERATIONAL_MANAGER") && t.createdBy === userId,
+    };
+  });
 }
 
 /** Carry-forward rules live in a pure module (unit-tested); re-exported here. */

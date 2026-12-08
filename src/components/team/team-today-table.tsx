@@ -112,6 +112,7 @@ export function TeamTodayTable({
                       <button
                         type="button"
                         onClick={() => toggle(r.userId)}
+                        data-touch-target
                         className="flex items-center gap-2 text-left"
                         aria-expanded={isOpen}
                         aria-label={`${isOpen ? "Hide" : "Show"} ${r.name}'s tasks`}

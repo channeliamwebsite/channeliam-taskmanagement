@@ -74,7 +74,9 @@ export function Section({
   id?: string;
 }) {
   return (
-    <section id={id} className={cn("scroll-mt-24 rounded-xl border border-border/80 bg-card shadow-card", className)}>
+    // min-w-0: inside a grid/flex column a wide table scrolls within the card
+    // (table-container) instead of widening the whole page on a phone.
+    <section id={id} className={cn("min-w-0 scroll-mt-24 rounded-xl border border-border/80 bg-card shadow-card", className)}>
       <div className="flex items-start justify-between gap-3 border-b border-border/70 px-4 py-3.5 sm:px-5">
         <div className="flex min-w-0 items-start gap-2.5">
           {Icon ? <Icon className="mt-0.5 size-[18px] shrink-0 text-muted-foreground" aria-hidden="true" /> : null}

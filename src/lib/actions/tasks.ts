@@ -257,7 +257,9 @@ export async function approveTask(taskId: string): Promise<ActionResult> {
   if (actor.profile.role === "INDIVIDUAL") return fail(NOT_PERMITTED);
 
   const task = await getTask(taskId, await requireSession());
-  if (!task || !task.permissions.canManage) return fail(NOT_PERMITTED);
+  // A workflow stage is approved by an Admin or Operational Manager who can
+  // edit it (063 guard + 045 edit rights); every other task keeps canManage.
+  if (!task || !(task.stageKind ? task.permissions.canComplete : task.permissions.canManage)) return fail(NOT_PERMITTED);
   if (task.status !== "IN_REVIEW") return fail("This task is no longer awaiting review.");
 
   // Same transition as updateTaskStatus(…, "COMPLETED").
@@ -471,6 +473,7 @@ export async function setTaskAssignees(taskId: string, assigneeIds: string[], pr
 export async function addComment(taskId: string, text: string): Promise<ActionResult> {
   const actor = await getActor();
   if (!actor.ok) return actor;
+  if (actor.profile.role === "SUPER_ADMIN") return fail("Super Admin is read-only.");
   const comment = cleanText(text, 10000);
   if (!isUuid(taskId)) return fail("Invalid task.");
   if (!comment) return fail("Comment cannot be empty.");
@@ -487,6 +490,7 @@ export async function addComment(taskId: string, text: string): Promise<ActionRe
 export async function deleteComment(commentId: string): Promise<ActionResult> {
   const actor = await getActor();
   if (!actor.ok) return actor;
+  if (actor.profile.role === "SUPER_ADMIN") return fail("Super Admin is read-only.");
   if (!isUuid(commentId)) return fail("Invalid comment.");
 
   const { data, error } = await actor.supabase.from("task_comments").delete().eq("id", commentId).select("id");

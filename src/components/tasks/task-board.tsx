@@ -28,6 +28,10 @@ export function TaskBoard({ tasks, today }: { tasks: TaskRow[]; today: string })
       toast.error("You can't change the status of this task.");
       return;
     }
+    if (status === "COMPLETED" && task.canComplete === false) {
+      toast.error("Submit it for review instead -- an Admin or Operational Manager approves workflow stages.");
+      return;
+    }
     startTransition(async () => {
       moveTask({ id: taskId, status });
       const result = await updateTaskStatus(taskId, status);
@@ -37,8 +41,10 @@ export function TaskBoard({ tasks, today }: { tasks: TaskRow[]; today: string })
   }
 
   return (
-    <div className="-mx-4 overflow-x-auto px-4 pb-2 sm:mx-0 sm:px-0">
-      <div className="grid min-w-[60rem] grid-cols-5 gap-3">
+    // Phones: one column per screen width, swiped with snap scrolling. From xl
+    // the five columns sit side by side as before.
+    <div className="-mx-4 snap-x snap-mandatory scroll-px-4 overflow-x-auto overscroll-x-contain px-4 pb-2 sm:mx-0 sm:scroll-px-0 sm:px-0 xl:snap-none">
+      <div className="grid auto-cols-[minmax(15rem,82%)] grid-flow-col gap-3 sm:auto-cols-[17rem] xl:auto-cols-auto xl:grid-flow-row xl:grid-cols-5">
         {BOARD_STATUSES.map((status) => {
           const column = optimistic.filter((t) => t.status === status);
           return (
@@ -56,7 +62,7 @@ export function TaskBoard({ tasks, today }: { tasks: TaskRow[]; today: string })
                 drop(e.dataTransfer.getData("text/task-id"), status);
               }}
               className={cn(
-                "flex min-h-40 flex-col rounded-xl border bg-muted/30 p-2 transition-colors",
+                "flex min-h-40 snap-start flex-col rounded-xl border bg-muted/30 p-2 transition-colors",
                 dragOver === status && "border-primary/40 bg-primary/[0.04]",
               )}
             >
@@ -120,6 +126,23 @@ export function TaskBoard({ tasks, today }: { tasks: TaskRow[]; today: string })
                           {formatDate(t.dueDate)}
                           {overdue ? " · Overdue" : ""}
                         </p>
+                      ) : null}
+                      {/* Touch screens cannot drag cards: move them with a status picker instead. */}
+                      {t.canUpdateStatus ? (
+                        <label className="mt-2 hidden pointer-coarse:block">
+                          <span className="sr-only">Move {t.title} to</span>
+                          <select
+                            value={t.status}
+                            onChange={(e) => drop(t.id, e.target.value as TaskStatus)}
+                            className="w-full appearance-none rounded-md border border-input bg-background px-2 text-sm font-medium outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
+                          >
+                            {BOARD_STATUSES.map((s) => (
+                              <option key={s} value={s}>
+                                {TASK_STATUS_LABELS[s]}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
                       ) : null}
                     </li>
                   );

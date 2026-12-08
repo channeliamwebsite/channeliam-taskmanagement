@@ -126,10 +126,10 @@ select lives_ok($$
   select public.set_task_assignees('cd000000-0000-4000-8000-000000000002',
     array['c9000000-0000-4000-8000-000000000005']::uuid[], 'c9000000-0000-4000-8000-000000000005')
 $$, 'reassigns a task in a workspace they are not in');
-select lives_ok($$
+select throws_ok($$
   insert into public.task_comments (task_id, user_id, comment)
   values ('cd000000-0000-4000-8000-000000000002', 'c9000000-0000-4000-8000-000000000001', 'From the super admin')
-$$, 'comments on any task');
+$$, '42501', null, 'a super admin cannot comment (read-only, 065)');
 update public.workspaces set timezone = 'UTC' where id = 'ca000000-0000-4000-8000-000000000002';
 select lives_ok($$
   insert into public.workspace_members (workspace_id, user_id) values ('ca000000-0000-4000-8000-000000000002', 'c9000000-0000-4000-8000-000000000007')

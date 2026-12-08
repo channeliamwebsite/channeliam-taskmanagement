@@ -1,5 +1,6 @@
 -- Migration 030: project-level access for people from another workspace.
--- Granted and revoked by super admins only (audited); a collaborator sees only
+-- Granted and revoked by the Operational Manager only since 065 (audited; the
+-- Super Admin is read-only and only reads the grants); a collaborator sees only
 -- the project and the tasks assigned to them, never the rest of the workspace;
 -- revoking is refused while open assignments remain.
 -- Run with: npx supabase test db
@@ -11,13 +12,16 @@ select * from no_plan();
 --   W1: ad1 (admin), iv1 (individual); projects P1 (granted) and P2; client C1
 --   W2: co (individual, collaborator on P1), ad2 (admin)
 --   sa = super admin (member of nothing)        off = deactivated employee
+--   om = Operational Manager (member of nothing; W1 and W2 are department workspaces)
 insert into auth.users (id, email, raw_user_meta_data) values
   ('f7000000-0000-4000-8000-000000000001', 'sa@pc.test', '{"full_name":"SA"}'),
   ('f7000000-0000-4000-8000-000000000002', 'ad1@pc.test', '{"full_name":"AD1"}'),
   ('f7000000-0000-4000-8000-000000000003', 'iv1@pc.test', '{"full_name":"IV1"}'),
   ('f7000000-0000-4000-8000-000000000004', 'co@pc.test', '{"full_name":"CO"}'),
   ('f7000000-0000-4000-8000-000000000005', 'ad2@pc.test', '{"full_name":"AD2"}'),
-  ('f7000000-0000-4000-8000-000000000006', 'off@pc.test', '{"full_name":"OFF"}');
+  ('f7000000-0000-4000-8000-000000000006', 'off@pc.test', '{"full_name":"OFF"}'),
+  ('f7000000-0000-4000-8000-000000000007', 'om@pc.test', '{"full_name":"OM"}');
+update public.profiles set role = 'OPERATIONAL_MANAGER' where id = 'f7000000-0000-4000-8000-000000000007';
 update public.profiles set role = 'SUPER_ADMIN' where id = 'f7000000-0000-4000-8000-000000000001';
 update public.profiles set role = 'ADMIN' where id in ('f7000000-0000-4000-8000-000000000002', 'f7000000-0000-4000-8000-000000000005');
 update public.profiles set is_active = false where id = 'f7000000-0000-4000-8000-000000000006';
@@ -45,7 +49,7 @@ insert into public.meeting_links (workspace_id, title, url) values
 
 set local role authenticated;
 
--- Only super admins grant
+-- Only the Operational Manager grants (065)
 set local request.jwt.claims to '{"sub":"f7000000-0000-4000-8000-000000000002","role":"authenticated"}';
 select throws_ok($$
   insert into public.project_collaborators (project_id, user_id, granted_by)
@@ -61,17 +65,23 @@ select throws_ok($$
 $$, '42501', null, 'nobody can grant themselves access');
 
 set local request.jwt.claims to '{"sub":"f7000000-0000-4000-8000-000000000001","role":"authenticated"}';
-select lives_ok($$
-  insert into public.project_collaborators (project_id, user_id, granted_by)
-  values ('fa000000-0000-4000-8000-000000000001', 'f7000000-0000-4000-8000-000000000004', 'f7000000-0000-4000-8000-000000000001')
-$$, 'a super admin (not a member) grants access to one project');
 select throws_ok($$
   insert into public.project_collaborators (project_id, user_id, granted_by)
-  values ('fa000000-0000-4000-8000-000000000001', 'f7000000-0000-4000-8000-000000000003', 'f7000000-0000-4000-8000-000000000001')
+  values ('fa000000-0000-4000-8000-000000000001', 'f7000000-0000-4000-8000-000000000004', 'f7000000-0000-4000-8000-000000000001')
+$$, '42501', null, 'the Super Admin is read-only: it cannot grant project access (065)');
+
+set local request.jwt.claims to '{"sub":"f7000000-0000-4000-8000-000000000007","role":"authenticated"}';
+select lives_ok($$
+  insert into public.project_collaborators (project_id, user_id, granted_by)
+  values ('fa000000-0000-4000-8000-000000000001', 'f7000000-0000-4000-8000-000000000004', 'f7000000-0000-4000-8000-000000000007')
+$$, 'the Operational Manager (not a member) grants access to one project');
+select throws_ok($$
+  insert into public.project_collaborators (project_id, user_id, granted_by)
+  values ('fa000000-0000-4000-8000-000000000001', 'f7000000-0000-4000-8000-000000000003', 'f7000000-0000-4000-8000-000000000007')
 $$, '23514', null, 'a member of the workspace needs no grant');
 select throws_ok($$
   insert into public.project_collaborators (project_id, user_id, granted_by)
-  values ('fa000000-0000-4000-8000-000000000001', 'f7000000-0000-4000-8000-000000000006', 'f7000000-0000-4000-8000-000000000001')
+  values ('fa000000-0000-4000-8000-000000000001', 'f7000000-0000-4000-8000-000000000006', 'f7000000-0000-4000-8000-000000000007')
 $$, '23514', null, 'a deactivated employee cannot be granted access');
 select is((select count(*)::int from public.workspace_members where user_id = 'f7000000-0000-4000-8000-000000000004'
            and workspace_id = 'f8000000-0000-4000-8000-000000000001'), 0, 'the grant does not make them a member');
@@ -123,8 +133,16 @@ select is((select count(*)::int from public.project_collaborators), 0, 'an admin
 select is((select count(*)::int from public.tasks where workspace_id = 'f8000000-0000-4000-8000-000000000001'), 0,
   'nor the tasks of the other workspace');
 
--- Revocation: refused while the assignment is open, allowed once it is done
+-- The Super Admin reads the grants but cannot revoke them (065)
 set local request.jwt.claims to '{"sub":"f7000000-0000-4000-8000-000000000001","role":"authenticated"}';
+select is((select count(*)::int from public.project_collaborators where project_id = 'fa000000-0000-4000-8000-000000000001'), 1,
+  'the Super Admin sees who has access to the project');
+select is_empty($$
+  delete from public.project_collaborators where project_id = 'fa000000-0000-4000-8000-000000000001' returning user_id
+$$, 'the Super Admin cannot revoke project access');
+
+-- Revocation: refused while the assignment is open, allowed once it is done
+set local request.jwt.claims to '{"sub":"f7000000-0000-4000-8000-000000000007","role":"authenticated"}';
 select throws_ok($$
   delete from public.project_collaborators where project_id = 'fa000000-0000-4000-8000-000000000001' and user_id = 'f7000000-0000-4000-8000-000000000004'
 $$, '55000', null, 'access cannot be revoked while the person has open assignments');
@@ -132,11 +150,11 @@ set local request.jwt.claims to '{"sub":"f7000000-0000-4000-8000-000000000002","
 select lives_ok($$ update public.tasks set status = 'COMPLETED' where id = (select id from shared) $$, 'the work is completed');
 set local request.jwt.claims to '{"sub":"f7000000-0000-4000-8000-000000000002","role":"authenticated"}';
 delete from public.project_collaborators where project_id = 'fa000000-0000-4000-8000-000000000001';
-set local request.jwt.claims to '{"sub":"f7000000-0000-4000-8000-000000000001","role":"authenticated"}';
+set local request.jwt.claims to '{"sub":"f7000000-0000-4000-8000-000000000007","role":"authenticated"}';
 select results_eq($$
   delete from public.project_collaborators where project_id = 'fa000000-0000-4000-8000-000000000001' and user_id = 'f7000000-0000-4000-8000-000000000004'
   returning user_id::text
-$$, $$ values ('f7000000-0000-4000-8000-000000000004'::text) $$, 'then a super admin revokes it (an admin could not)');
+$$, $$ values ('f7000000-0000-4000-8000-000000000004'::text) $$, 'then the Operational Manager revokes it (an admin could not)');
 set local request.jwt.claims to '{"sub":"f7000000-0000-4000-8000-000000000004","role":"authenticated"}';
 select is((select count(*)::int from public.tasks where workspace_id = 'f8000000-0000-4000-8000-000000000001'), 0,
   'after revocation the collaborator sees nothing of the workspace');
@@ -149,8 +167,8 @@ select is((select count(*)::int from public.task_assignees where task_id = (sele
   'the completed assignment is kept as history');
 select is((select string_agg(action::text, ',' order by action) from public.activity_logs
            where workspace_id = 'f8000000-0000-4000-8000-000000000001' and target_user_id = 'f7000000-0000-4000-8000-000000000004'
-             and user_id = 'f7000000-0000-4000-8000-000000000001' and project_id = 'fa000000-0000-4000-8000-000000000001'),
-  'COLLABORATOR_ADDED,COLLABORATOR_REMOVED', 'the grant and the revocation are audited with the super admin as actor');
+             and user_id = 'f7000000-0000-4000-8000-000000000007' and project_id = 'fa000000-0000-4000-8000-000000000001'),
+  'COLLABORATOR_ADDED,COLLABORATOR_REMOVED', 'the grant and the revocation are audited with the Operational Manager as actor');
 
 select * from finish();
 rollback;

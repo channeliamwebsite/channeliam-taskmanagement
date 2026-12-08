@@ -10,7 +10,7 @@ import { grantProjectAccess, revokeProjectAccess } from "@/lib/actions/projects"
 
 /**
  * People from other workspaces who may be assigned this project's tasks (030).
- * Super admins grant and remove access; others see the list read-only.
+ * Operational Managers grant and remove access (065); the Super Admin and others see the list read-only.
  */
 export function ProjectAccess({
   projectId,
@@ -20,7 +20,7 @@ export function ProjectAccess({
 }: {
   projectId: string;
   collaborators: { userId: string; name: string }[];
-  /** Active employees who are not members of the project's workspace (super admins only). */
+  /** Active employees who are not members of the project's workspace (for the Operational Manager). */
   candidates: { userId: string; name: string }[];
   canManage: boolean;
 }) {

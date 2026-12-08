@@ -103,6 +103,13 @@ insert into public.hr_public_holidays (name, holiday_date) values ('Test holiday
 select private.send_evening_report_reminders('2026-12-08 19:00+05:30');
 select is(pg_temp.dw_reminders('2026-12-08'), 0, 'no reminders on a public holiday');
 -- Today: the admin submits the evening report, then the job runs: only the individual is reminded.
+-- This check runs on the real current date, so make today a working day for
+-- the rest of this (rolled-back) transaction: whatever the calendar says --
+-- the test holiday above, a real public holiday or the weekly off day -- the
+-- assertion below stays exactly the same.
+update public.hr_public_holidays set is_active = false where holiday_date = (now() at time zone 'Asia/Kolkata')::date;
+update public.hr_settings set weekly_off_days = array_remove(coalesce(weekly_off_days, '{0}'::smallint[]),
+  extract(dow from (now() at time zone 'Asia/Kolkata')::date)::smallint);
 set local role authenticated;
 set local request.jwt.claims to '{"sub":"b7000000-0000-4000-8000-000000000003","role":"authenticated"}';
 select public.submit_evening_report('b8000000-0000-4000-8000-000000000001', 0, 'Done');

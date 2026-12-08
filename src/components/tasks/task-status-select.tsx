@@ -12,11 +12,14 @@ export function TaskStatusSelect({
   taskId,
   status,
   disabled,
+  allowComplete = true,
   className,
 }: {
   taskId: string;
   status: TaskStatus;
   disabled?: boolean;
+  /** False for a workflow stage the viewer may not approve: Completed is not offered (063). */
+  allowComplete?: boolean;
   className?: string;
 }) {
   const [pending, startTransition] = useTransition();
@@ -40,7 +43,7 @@ export function TaskStatusSelect({
         }}
         className="h-7 cursor-pointer appearance-none rounded-md border border-input bg-background pr-2 pl-5 text-xs font-medium outline-none hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-60"
       >
-        {TASK_STATUSES.map((s) => (
+        {TASK_STATUSES.filter((s) => allowComplete || s !== "COMPLETED" || s === status).map((s) => (
           <option key={s} value={s}>
             {TASK_STATUS_LABELS[s]}
           </option>

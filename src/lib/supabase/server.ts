@@ -20,6 +20,7 @@ export async function createClient() {
   await connection();
 
   return createServerClient<Database>(getSupabaseUrl(), getSupabaseAnonKey(), {
+    ...(process.env.PERF_TRACE === "1" ? { global: { fetch: tracedFetch } } : {}),
     cookies: {
       getAll() {
         return cookieStore.getAll();
@@ -37,3 +38,15 @@ export async function createClient() {
     },
   });
 }
+
+/**
+ * PERF_TRACE=1 only (never set in production): logs each Supabase request's
+ * path (no query values, no headers) and duration, for page-speed baselines.
+ */
+const tracedFetch: typeof fetch = async (input, init) => {
+  const started = performance.now();
+  const response = await fetch(input, init);
+  const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url);
+  console.log(`[perf] @${Math.round(started)} ${init?.method ?? "GET"} ${url.pathname} ${Math.round(performance.now() - started)}ms`);
+  return response;
+};

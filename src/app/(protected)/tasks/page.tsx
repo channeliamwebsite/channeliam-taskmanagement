@@ -63,7 +63,15 @@ export default async function TasksPage({ searchParams }: PageProps<"/tasks">) {
   const departmentWorkspaceIds = departmentWorkspacesOf(allWorkspaces).map((w) => w.id);
   const workspaceNameById = new Map(allWorkspaces.map((w) => [w.id, w.name]));
 
-  const [projects, members, clientOptions] = await Promise.all([
+  // "My tasks" (scope=mine, no other assignee chosen): everything assigned to
+  // me in every workspace I belong to -- all clients in one place (2.0).
+  // RLS still scopes every row; other scopes are unchanged.
+  const mineEverywhere = scope === "mine" && !(assignee && UUID.test(assignee));
+  const myWorkspaceIds = mineEverywhere ? (await getMyWorkspaces()).map((w) => w.id) : [];
+  // Started now so it runs alongside the queries below instead of after them.
+  const externalPromise = scope === "mine" && view !== "board" ? collaborationTasks(userId, workspace.id) : Promise.resolve([]);
+
+  const optionsPromise = Promise.all([
     // Project/client filter options, company-wide for Super Admin and
     // Operational Manager too -- so the filters (and, for Operational
     // Manager, the New task dialog's project list) work across every
@@ -73,41 +81,54 @@ export default async function TasksPage({ searchParams }: PageProps<"/tasks">) {
     // Every client for the New task dialog (assigners only).
     session.permissions.assignTasks ? listClientOptions(workspace.id) : Promise.resolve([]),
   ]);
-  const clientProjectIds =
-    client === "none"
-      ? projects.filter((p) => !p.clientId).map((p) => p.id)
-      : client && UUID.test(client)
-        ? projects.filter((p) => p.clientId === client).map((p) => p.id)
-        : undefined;
-
-  // Department = the assignee's team (profiles.team); "none" = people with no department.
-  const departmentIds = department
-    ? members
-        .filter((m) => (department === "none" ? !m.team?.trim() : m.team?.trim().toLowerCase() === department.toLowerCase()))
-        .map((m) => m.userId)
-    : undefined;
 
   // Open tasks by default; "Any status" (status=all) or a chosen status searches history.
   const statusFilter = isTaskStatus(status) ? status : undefined;
   const page = Number(get("page") ?? "1");
-  const { tasks, total, page: currentPage, pageCount } = await listTasksPage({
-    workspaceId: workspace.id,
-    workspaceIds: isCompanyWideReader ? departmentWorkspaceIds : undefined,
-    projectId: project && UUID.test(project) ? project : undefined,
-    projectIds: clientProjectIds,
-    assigneeId: assignee && UUID.test(assignee) ? assignee : scope === "mine" ? userId : undefined,
-    createdBy: scope === "created" ? userId : undefined,
-    status: statusFilter,
-    openOnly: !statusFilter && status !== "all",
-    priority: isPriority(priority) ? priority : undefined,
-    search: get("q"),
-    assigneeIds: departmentIds,
-    startFrom: date("startFrom"),
-    startTo: date("startTo"),
-    dueFrom: date("dueFrom"),
-    dueTo: date("dueTo"),
-    sort,
-  }, page);
+  // The task query only waits for the project/member lists when the client or
+  // department filter needs them; otherwise both load at the same time.
+  const tasksPromise = (async () => {
+    let clientProjectIds: string[] | undefined;
+    let departmentIds: string[] | undefined;
+    if (client || department) {
+      const [projects, members] = await optionsPromise;
+      clientProjectIds =
+        client === "none"
+          ? projects.filter((p) => !p.clientId).map((p) => p.id)
+          : client && UUID.test(client)
+            ? projects.filter((p) => p.clientId === client).map((p) => p.id)
+            : undefined;
+      // Department = the assignee's team (profiles.team); "none" = people with no department.
+      departmentIds = department
+        ? members
+            .filter((m) => (department === "none" ? !m.team?.trim() : m.team?.trim().toLowerCase() === department.toLowerCase()))
+            .map((m) => m.userId)
+        : undefined;
+    }
+    return listTasksPage({
+      workspaceId: workspace.id,
+      workspaceIds: mineEverywhere && myWorkspaceIds.length ? myWorkspaceIds : isCompanyWideReader ? departmentWorkspaceIds : undefined,
+      projectId: project && UUID.test(project) ? project : undefined,
+      projectIds: clientProjectIds,
+      assigneeId: assignee && UUID.test(assignee) ? assignee : scope === "mine" ? userId : undefined,
+      createdBy: scope === "created" ? userId : undefined,
+      status: statusFilter,
+      openOnly: !statusFilter && status !== "all",
+      priority: isPriority(priority) ? priority : undefined,
+      search: get("q"),
+      assigneeIds: departmentIds,
+      startFrom: date("startFrom"),
+      startTo: date("startTo"),
+      dueFrom: date("dueFrom"),
+      dueTo: date("dueTo"),
+      sort,
+    }, page);
+  })();
+  const [[projects, members, clientOptions], { tasks, total, page: currentPage, pageCount }, externalTasks] = await Promise.all([
+    optionsPromise,
+    tasksPromise,
+    externalPromise,
+  ]);
 
   const rows = toTaskRows(tasks, session, today);
   const canAssign = session.permissions.assignTasks;
@@ -136,7 +157,7 @@ export default async function TasksPage({ searchParams }: PageProps<"/tasks">) {
       })
     : clients;
   const title = view === "board" ? "Task Board" : scope === "mine" ? "My Tasks" : "Tasks";
-  const external = scope === "mine" && view !== "board" ? toTaskRows(await collaborationTasks(userId, workspace.id), session) : [];
+  const external = externalTasks.length ? toTaskRows(externalTasks, session) : [];
 
   return (
     <>

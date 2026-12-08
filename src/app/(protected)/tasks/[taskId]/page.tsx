@@ -27,11 +27,15 @@ export default async function TaskPage({ params }: PageProps<"/tasks/[taskId]">)
   if (!UUID.test(taskId)) notFound();
 
   const { session } = await getPageContext();
+  // Comments need only the id, so they load alongside the task (RLS returns
+  // none for a task the caller cannot see, which then 404s anyway).
+  const commentsPromise = getTaskComments(taskId);
+  commentsPromise.catch(() => {}); // awaited below; avoid an unhandled rejection on the notFound() path
   const task = await getTask(taskId, session);
   if (!task) notFound(); // missing or not visible under RLS
 
   const [comments, members, parentCandidates] = await Promise.all([
-    getTaskComments(task.id),
+    commentsPromise,
     getWorkspaceMembers(task.workspaceId),
     task.permissions.canManage ? getParentCandidates(task.projectId, task.id) : Promise.resolve([]),
   ]);
@@ -46,7 +50,7 @@ export default async function TaskPage({ params }: PageProps<"/tasks/[taskId]">)
   const today = todayISO();
   const targetInfo = priorityTargetInfo(task);
   const overdue = isOverdue(task.dueDate, task.status, today);
-  const { canManage, canEdit, canAssign, canUpdateStatus, canDelete } = task.permissions;
+  const { canManage, canEdit, canAssign, canUpdateStatus, canComplete, canDelete } = task.permissions;
 
   return (
     <div className="grid gap-6">
@@ -89,6 +93,7 @@ export default async function TaskPage({ params }: PageProps<"/tasks/[taskId]">)
               isCompleted={task.status === "COMPLETED"}
               canManage={canEdit}
               canUpdateStatus={canUpdateStatus}
+              canComplete={canComplete}
               canDelete={canDelete}
               members={memberOptions}
               parentCandidates={parentCandidates}
@@ -148,17 +153,19 @@ export default async function TaskPage({ params }: PageProps<"/tasks/[taskId]">)
               comments={comments}
               currentUserId={session.user.id}
               canModerate={canManage}
+              readOnly={session.profile.role === "SUPER_ADMIN"}
             />
           </Section>
         </div>
 
-        <aside className="grid content-start gap-6">
+        {/* Phones: status, progress and assignees first, above description and comments. */}
+        <aside className="grid content-start gap-6 max-lg:order-first">
           <Section title="Details">
             <dl className="grid gap-3 text-sm">
               <div className="flex items-center justify-between gap-2">
                 <dt className="text-muted-foreground">Status</dt>
                 <dd>
-                  <TaskStatusSelect taskId={task.id} status={task.status} disabled={!canUpdateStatus} />
+                  <TaskStatusSelect taskId={task.id} status={task.status} disabled={!canUpdateStatus} allowComplete={canComplete} />
                 </dd>
               </div>
               <div className="flex justify-between gap-2">

@@ -56,13 +56,16 @@ try {
   # 3. Backup
   $dump = Join-Path $dir "prod-before-062-$stamp.dump"
   Log "Backup: pg_dump public + supabase_migrations -> $dump"
-  $out = & pg_dump -X --format=custom --no-owner --no-privileges --schema=public --schema=supabase_migrations --file=$dump 2>&1 | Out-String
-  if ($LASTEXITCODE -ne 0 -or -not (Test-Path $dump)) { Log "STOP: backup failed. Nothing was changed.`n$out"; exit 3 }
-  $entries = (& pg_restore --list $dump 2>&1 | Where-Object { $_ -match '^\d+;' }).Count
+  $out = & pg_dump --no-password --format=custom --no-owner --no-privileges --schema=public --schema=supabase_migrations --file=$dump 2>&1 | Out-String
+  if ($LASTEXITCODE -ne 0 -or -not (Test-Path $dump) -or (Get-Item $dump).Length -eq 0) { Log "STOP: backup failed. Nothing was changed.`n$out"; exit 3 }
+  $list = & pg_restore --list $dump 2>&1
+  if ($LASTEXITCODE -ne 0) { Log "STOP: backup cannot be read back. Nothing was changed.`n$($list | Out-String)"; exit 3 }
+  $entries = ($list | Where-Object { $_ -match '^\d+;' }).Count
   $size = [math]::Round((Get-Item $dump).Length / 1MB, 2)
-  $tables = (& pg_restore --list $dump 2>&1 | Where-Object { $_ -match 'TABLE DATA public ' }).Count
-  Log "Backup verified: $size MB, $entries archive entries, $tables public table-data entries"
-  if ($entries -lt 50 -or $tables -lt 10) { Log "STOP: backup looks incomplete. Nothing was changed."; exit 3 }
+  $tables = ($list | Where-Object { $_ -match 'TABLE DATA public ' }).Count
+  $migData = ($list | Where-Object { $_ -match 'TABLE DATA supabase_migrations schema_migrations' }).Count
+  Log "Backup verified: $size MB, $entries archive entries, $tables public table-data entries, schema_migrations data=$migData"
+  if ($entries -lt 50 -or $tables -lt 10 -or $migData -ne 1) { Log "STOP: backup looks incomplete. Nothing was changed."; exit 3 }
 
   # 4-5. Apply, one transaction each
   foreach ($m in $Migrations) {

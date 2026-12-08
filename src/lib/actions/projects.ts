@@ -121,13 +121,14 @@ export async function deleteProject(projectId: string): Promise<ActionResult> {
 
 /**
  * Gives someone from another workspace access to one project (030), so the
- * people managing its tasks can assign them. Super admins only; the database
- * refuses members of the workspace and inactive employees, and audits it.
+ * people managing its tasks can assign them. Operational Managers only (065):
+ * the Super Admin is read-only. The database refuses members of the workspace,
+ * inactive employees and personal-workspace projects, and audits it.
  */
 export async function grantProjectAccess(projectId: string, userId: string): Promise<ActionResult> {
   const actor = await getActor();
   if (!actor.ok) return actor;
-  if (actor.profile.role !== "SUPER_ADMIN") return fail("Only a super admin can give project access.");
+  if (actor.profile.role !== "OPERATIONAL_MANAGER") return fail("Only an Operational Manager can give project access.");
   if (!isUuid(projectId) || !isUuid(userId)) return fail("Invalid request.");
   const { error } = await actor.supabase
     .from("project_collaborators")
@@ -141,7 +142,7 @@ export async function grantProjectAccess(projectId: string, userId: string): Pro
 export async function revokeProjectAccess(projectId: string, userId: string): Promise<ActionResult> {
   const actor = await getActor();
   if (!actor.ok) return actor;
-  if (actor.profile.role !== "SUPER_ADMIN") return fail("Only a super admin can remove project access.");
+  if (actor.profile.role !== "OPERATIONAL_MANAGER") return fail("Only an Operational Manager can remove project access.");
   if (!isUuid(projectId) || !isUuid(userId)) return fail("Invalid request.");
   const { data, error } = await actor.supabase
     .from("project_collaborators")

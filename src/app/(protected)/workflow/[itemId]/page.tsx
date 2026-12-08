@@ -8,6 +8,7 @@ import { PageHeader, Section } from "@/components/app/page-header";
 import { StatCard } from "@/components/dashboard/widgets";
 import { Badge } from "@/components/ui/badge";
 import { HandoverButton, MarkPublishedButton, StageOwnerActions, StageReviewActions, VerifyButton } from "@/components/workflow/workflow-actions";
+import { getTask } from "@/lib/data/tasks";
 import { getWorkItem } from "@/lib/data/workflow";
 import { formatDate, formatDateTime } from "@/lib/domain";
 import { DESTINATION_LABELS, STAGE_LABELS, WORKFLOW_LABELS, formatDuration, itemPhases, stageMetrics } from "@/lib/workflow";
@@ -30,6 +31,12 @@ export default async function WorkItemPage({ params }: PageProps<"/workflow/[ite
   const coordinator = canCoordinate(session);
 
   const production = item.stages.filter((s) => s.stageKind !== "PUBLISHING");
+  // Approve / Request changes only for someone the database will let approve
+  // this stage (063 guard + task edit rights), never a button that can only fail.
+  const reviewable = readOnly || !coordinator ? [] : production.filter((s) => s.status === "IN_REVIEW" && s.ownerId !== me);
+  const approvable = new Set(
+    (await Promise.all(reviewable.map((s) => getTask(s.id, session)))).filter((t) => t?.permissions.canComplete).map((t) => t!.id),
+  );
   const productionDoneAt =
     production.length && production.every((s) => s.status === "COMPLETED" || s.status === "CANCELLED")
       ? production.map((s) => s.completedAt).filter(Boolean).sort().at(-1) ?? null
@@ -103,7 +110,7 @@ export default async function WorkItemPage({ params }: PageProps<"/workflow/[ite
                         <td className="px-3 py-2.5 text-right tabular-nums">{m.revisions || "—"}</td>
                         <td className="px-3 py-2.5 text-right tabular-nums">{formatDuration(m.approvalMs)}</td>
                         <td className="px-4 py-2.5 text-right sm:px-5">
-                          {readOnly ? null : s.status === "IN_REVIEW" && coordinator && s.ownerId !== me ? (
+                          {readOnly ? null : approvable.has(s.id) ? (
                             <StageReviewActions stageId={s.id} />
                           ) : s.ownerId === me ? (
                             <StageOwnerActions stageId={s.id} status={s.status} />

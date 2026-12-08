@@ -14,7 +14,8 @@
 --   * Rules:
 --       - a publishing task can be COMPLETED only after published_at is set;
 --       - a workflow item can be COMPLETED only after every REQUIRED
---         publication is verified;
+--         publication is verified -- and it is completed automatically when
+--         the last required one is verified (whoever created the item);
 --       - verification: Operational Manager, or an Admin with access to the
 --         item's workspace/project -- never the person who published it (the
 --         row stays pending). published_by / verified_by are set from
@@ -414,9 +415,39 @@ $$;
 revoke all on function public.mark_publication_published(uuid, text, timestamptz) from public, anon;
 grant execute on function public.mark_publication_published(uuid, text, timestamptz) to authenticated;
 
--- Verifier (Operational Manager / Admin, never the publisher) verifies; when
--- that was the last open requirement the workflow item is completed too
--- (only if the verifier may update it -- otherwise it stays for its manager).
+-- Automatic completion: when a verification is recorded (guard_task_publication
+-- has already checked that the caller may verify: an Operational Manager or an
+-- authorised Admin, never the publisher) and it was the last open requirement,
+-- the workflow item is completed -- whoever created it, so an Operational
+-- Manager verifying an Admin's item no longer leaves it open. Only this one
+-- transition is done on the trusted path: status COMPLETED / progress 100 on
+-- the verified item, when every stage is closed and every required
+-- publication verified. Nothing else is written; the completion triggers
+-- (status history, completed_at, activity) run as usual, attributed to the
+-- verifier.
+create or replace function private.complete_verified_work_item()
+returns trigger
+language plpgsql security definer set search_path = ''
+as $$
+begin
+  if new.verified_at is not null and old.verified_at is null then
+    update public.tasks t set status = 'COMPLETED', progress = 100
+    where t.id = new.work_item_id and t.status not in ('COMPLETED', 'CANCELLED')
+      and not exists (select 1 from public.tasks c where c.parent_task_id = t.id and c.stage_kind is not null
+                      and c.status not in ('COMPLETED', 'CANCELLED'))
+      and not exists (select 1 from public.task_publications p where p.work_item_id = t.id and p.is_required and p.verified_at is null);
+  end if;
+  return null;
+end;
+$$;
+revoke all on function private.complete_verified_work_item() from public, anon, authenticated;
+
+create trigger complete_verified_work_item
+  after update of verified_at on public.task_publications
+  for each row execute function private.complete_verified_work_item();
+
+-- Verifier (Operational Manager / Admin, never the publisher) verifies. Returns
+-- true when that completed the workflow item (see complete_verified_work_item).
 create or replace function public.verify_publication(p_publication uuid)
 returns boolean
 language plpgsql security invoker set search_path = ''
@@ -430,12 +461,7 @@ begin
   if not found then
     raise exception 'This publication is not available or already verified' using errcode = '42501';
   end if;
-  update public.tasks t set status = 'COMPLETED', progress = 100
-  where t.id = v_item and t.status <> 'COMPLETED'
-    and not exists (select 1 from public.tasks c where c.parent_task_id = t.id and c.stage_kind is not null
-                    and c.status not in ('COMPLETED', 'CANCELLED'))
-    and not exists (select 1 from public.task_publications p where p.work_item_id = t.id and p.is_required and p.verified_at is null);
-  return found;
+  return exists (select 1 from public.tasks t where t.id = v_item and t.status = 'COMPLETED');
 end;
 $$;
 revoke all on function public.verify_publication(uuid) from public, anon;

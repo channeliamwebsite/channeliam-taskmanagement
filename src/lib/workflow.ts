@@ -28,6 +28,20 @@ export const isWorkflowType = (v: unknown): v is WorkflowType => WORKFLOW_TYPES.
 export const isStageKind = (v: unknown): v is StageKind => STAGE_KINDS.includes(v as StageKind);
 export const isDestination = (v: unknown): v is Destination => DESTINATIONS.includes(v as Destination);
 
+/**
+ * Whether the viewer may set a task to Completed directly (Mark complete, the
+ * status menu, the board). Mirrors validate_task_workflow (063): a production
+ * stage is completed -- approved -- only by an Admin or Operational Manager who
+ * manages the item, never by an Individual (its owner submits it for review
+ * instead); a publishing stage completes through "Mark published". Ordinary
+ * tasks and subtasks are unchanged. The database stays authoritative.
+ */
+export function canCompleteDirectly(stageKind: StageKind | null, role: string, managesItem: boolean): boolean {
+  if (!stageKind) return true;
+  if (stageKind === "PUBLISHING") return false;
+  return (role === "ADMIN" || role === "OPERATIONAL_MANAGER") && managesItem;
+}
+
 /** Default stages offered when creating an item (editable in the form). */
 export const STAGE_TEMPLATES: Record<WorkflowType, { kind: StageKind; title: string }[]> = {
   NEWS: [

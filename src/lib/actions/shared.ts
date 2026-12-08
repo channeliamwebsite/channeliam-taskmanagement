@@ -88,6 +88,7 @@ const SAFE_DB_MESSAGES = [
   "Workflow items cannot be created in a personal workspace",
   "Complete or cancel every stage before completing this item",
   "Remove the stages before turning off the workflow",
+  "can approve a stage",
   "Only the task's manager can change its workflow, stage or department",
   "Every required publication must be verified before this item is completed",
   "Record the actual publishing time before completing this publishing task",

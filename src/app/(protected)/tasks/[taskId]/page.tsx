@@ -46,7 +46,7 @@ export default async function TaskPage({ params }: PageProps<"/tasks/[taskId]">)
   const today = todayISO();
   const targetInfo = priorityTargetInfo(task);
   const overdue = isOverdue(task.dueDate, task.status, today);
-  const { canManage, canEdit, canAssign, canUpdateStatus, canDelete } = task.permissions;
+  const { canManage, canEdit, canAssign, canUpdateStatus, canComplete, canDelete } = task.permissions;
 
   return (
     <div className="grid gap-6">
@@ -89,6 +89,7 @@ export default async function TaskPage({ params }: PageProps<"/tasks/[taskId]">)
               isCompleted={task.status === "COMPLETED"}
               canManage={canEdit}
               canUpdateStatus={canUpdateStatus}
+              canComplete={canComplete}
               canDelete={canDelete}
               members={memberOptions}
               parentCandidates={parentCandidates}
@@ -148,6 +149,7 @@ export default async function TaskPage({ params }: PageProps<"/tasks/[taskId]">)
               comments={comments}
               currentUserId={session.user.id}
               canModerate={canManage}
+              readOnly={session.profile.role === "SUPER_ADMIN"}
             />
           </Section>
         </div>
@@ -158,7 +160,7 @@ export default async function TaskPage({ params }: PageProps<"/tasks/[taskId]">)
               <div className="flex items-center justify-between gap-2">
                 <dt className="text-muted-foreground">Status</dt>
                 <dd>
-                  <TaskStatusSelect taskId={task.id} status={task.status} disabled={!canUpdateStatus} />
+                  <TaskStatusSelect taskId={task.id} status={task.status} disabled={!canUpdateStatus} allowComplete={canComplete} />
                 </dd>
               </div>
               <div className="flex justify-between gap-2">

@@ -103,6 +103,48 @@ select is((select count(*)::int from public.task_status_segments where task_id =
 select throws_ok($$ insert into public.task_status_history (task_id, to_status) values ((select v from ids where k = 'writing'), 'TODO') $$,
   '42501', null, 'history cannot be written by clients');
 
+-- stage approval: the owner works and submits; an Individual can never complete
+-- (approve) a stage, even their own; the Operational Manager can.
+insert into ids values ('check', public.create_workflow_task(
+  p_project_id => (select v from ids where k = 'project'), p_title => 'Fact check',
+  p_assignee_ids => array['e1000000-0000-4000-8000-000000000005']::uuid[], p_stage_kind => 'REVIEW',
+  p_parent_task_id => (select v from ids where k = 'item')));
+set local request.jwt.claims to '{"sub":"e1000000-0000-4000-8000-000000000005","role":"authenticated"}';
+select throws_ok($$ update public.tasks set status = 'COMPLETED' where id = (select v from ids where k = 'check') $$,
+  '42501', null, 'an individual cannot complete their own stage straight from To Do');
+update public.tasks set status = 'IN_PROGRESS' where id = (select v from ids where k = 'check');
+update public.tasks set status = 'IN_REVIEW' where id = (select v from ids where k = 'check');
+select is((select status::text from public.tasks where id = (select v from ids where k = 'check')), 'IN_REVIEW', 'the owner can still start and submit');
+select throws_ok($$ update public.tasks set status = 'COMPLETED', progress = 100 where id = (select v from ids where k = 'check') $$,
+  '42501', null, 'an individual cannot approve their own submitted stage');
+select is((select status::text from public.tasks where id = (select v from ids where k = 'check')), 'IN_REVIEW', 'the stage stays awaiting review');
+-- The Operational Manager edits only tasks it created (045), so it cannot
+-- approve a stage of the Admin's item; the item's Admin coordinator can.
+set local request.jwt.claims to '{"sub":"e1000000-0000-4000-8000-000000000002","role":"authenticated"}';
+update public.tasks set status = 'COMPLETED' where id = (select v from ids where k = 'check');
+select is((select status::text from public.tasks where id = (select v from ids where k = 'check')), 'IN_REVIEW', 'the Operational Manager cannot approve a stage of an item it did not create');
+set local request.jwt.claims to '{"sub":"e1000000-0000-4000-8000-000000000003","role":"authenticated"}';
+update public.tasks set status = 'COMPLETED' where id = (select v from ids where k = 'check');
+select is((select status::text from public.tasks where id = (select v from ids where k = 'check')), 'COMPLETED', 'the Admin coordinator approves it');
+-- An item the Operational Manager created: its Individual stage owner still
+-- cannot approve; the Operational Manager can.
+set local request.jwt.claims to '{"sub":"e1000000-0000-4000-8000-000000000002","role":"authenticated"}';
+insert into ids values ('omitem', public.create_workflow_task(
+  p_project_id => (select v from ids where k = 'project'), p_title => 'OM item',
+  p_assignee_ids => array['e1000000-0000-4000-8000-000000000003']::uuid[], p_workflow_type => 'DIGITAL',
+  p_department_id => (select id from public.departments where code = 'DIGITAL')));
+insert into ids values ('omstage', public.create_workflow_task(
+  p_project_id => (select v from ids where k = 'project'), p_title => 'OM stage',
+  p_assignee_ids => array['e1000000-0000-4000-8000-000000000007']::uuid[], p_stage_kind => 'OTHER',
+  p_parent_task_id => (select v from ids where k = 'omitem')));
+set local request.jwt.claims to '{"sub":"e1000000-0000-4000-8000-000000000007","role":"authenticated"}';
+update public.tasks set status = 'IN_REVIEW' where id = (select v from ids where k = 'omstage');
+select throws_ok($$ update public.tasks set status = 'COMPLETED' where id = (select v from ids where k = 'omstage') $$,
+  '42501', null, 'an individual cannot approve their stage on the Operational Manager''s item either');
+set local request.jwt.claims to '{"sub":"e1000000-0000-4000-8000-000000000002","role":"authenticated"}';
+update public.tasks set status = 'COMPLETED' where id = (select v from ids where k = 'omstage');
+select is((select status::text from public.tasks where id = (select v from ids where k = 'omstage')), 'COMPLETED', 'the Operational Manager approves a stage of its own item');
+
 -- personal workspace: no workflow items
 reset role;
 insert into public.workspaces (id, name, created_by, is_personal) values ('e2000000-0000-4000-8000-000000000009', 'Personal AD', 'e1000000-0000-4000-8000-000000000003', true);
@@ -182,6 +224,35 @@ select throws_ok($$ select public.verify_publication((select v from ids where k 
 set local request.jwt.claims to '{"sub":"e1000000-0000-4000-8000-000000000003","role":"authenticated"}';
 select is(public.verify_publication((select v from ids where k = 'insta')), true, 'last verification completes the item');
 select is((select status::text from public.tasks where id = (select v from ids where k = 'item')), 'COMPLETED', 'workflow item COMPLETED after all required publishing verified');
+
+-- Automatic completion does not depend on who created the item: the
+-- Operational Manager verifies the last publication of an Admin's item.
+insert into ids values ('item2', public.create_workflow_task(
+  p_project_id => (select v from ids where k = 'project'), p_title => 'Admin item 2',
+  p_assignee_ids => array['e1000000-0000-4000-8000-000000000003']::uuid[], p_workflow_type => 'NEWS',
+  p_department_id => (select id from public.departments where code = 'NEWS')));
+insert into ids values ('item2stage', public.create_workflow_task(
+  p_project_id => (select v from ids where k = 'project'), p_title => 'Item 2 writing',
+  p_assignee_ids => array['e1000000-0000-4000-8000-000000000005']::uuid[], p_stage_kind => 'WRITING',
+  p_parent_task_id => (select v from ids where k = 'item2')));
+insert into public.task_publications (work_item_id, destination, assignee_id)
+values ((select v from ids where k = 'item2'), 'WEBSITE', 'e1000000-0000-4000-8000-000000000007');
+set local request.jwt.claims to '{"sub":"e1000000-0000-4000-8000-000000000005","role":"authenticated"}';
+update public.tasks set status = 'IN_REVIEW' where id = (select v from ids where k = 'item2stage');
+set local request.jwt.claims to '{"sub":"e1000000-0000-4000-8000-000000000003","role":"authenticated"}';
+update public.tasks set status = 'COMPLETED' where id = (select v from ids where k = 'item2stage');
+set local request.jwt.claims to '{"sub":"e1000000-0000-4000-8000-000000000007","role":"authenticated"}';
+select lives_ok($$ select public.mark_publication_published((select id from public.task_publications where work_item_id = (select v from ids where k = 'item2'))) $$,
+  'publisher records publishing of item 2');
+set local request.jwt.claims to '{"sub":"e1000000-0000-4000-8000-000000000002","role":"authenticated"}';
+select is(public.verify_publication((select id from public.task_publications where work_item_id = (select v from ids where k = 'item2'))), true,
+  'the Operational Manager verifies the last publication of an Admin''s item');
+select is((select status::text from public.tasks where id = (select v from ids where k = 'item2')), 'COMPLETED',
+  'the Admin''s item is completed automatically -- no manual completion needed');
+select is((select changed_by from public.task_status_history where task_id = (select v from ids where k = 'item2') and to_status = 'COMPLETED'),
+  'e1000000-0000-4000-8000-000000000002'::uuid, 'the automatic completion is recorded as the verifier''s');
+select is_empty($$ update public.tasks set title = 'x' where id = (select v from ids where k = 'item2') returning id $$,
+  'the Operational Manager still cannot edit the Admin''s item otherwise');
 
 select * from finish();
 rollback;

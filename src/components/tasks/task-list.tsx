@@ -36,6 +36,8 @@ export type TaskRow = {
   subtaskDone?: number;
   assignees: { userId: string; name: string }[];
   canUpdateStatus: boolean;
+  /** False for a workflow stage the viewer may not approve (063); defaults to canUpdateStatus. */
+  canComplete?: boolean;
   /** Optional labels such as "Carried forward" or "Overdue". */
   flags?: { label: string; tone: "red" | "amber" | "blue" }[];
   /** Whether the viewer may delete this task (mirrors the RLS delete policy). Only used when `selectable`. */
@@ -207,7 +209,7 @@ export function TaskList({
 
           {/* Status */}
           <div className="col-start-2 row-start-1 justify-self-end xl:col-auto xl:row-auto xl:justify-self-start">
-            <TaskStatusSelect taskId={node.id} status={node.status} disabled={!node.canUpdateStatus} />
+            <TaskStatusSelect taskId={node.id} status={node.status} disabled={!node.canUpdateStatus} allowComplete={node.canComplete ?? true} />
           </div>
 
           {/* Scheduled */}

@@ -16,6 +16,9 @@
 --       - workflow items are top-level and never in a personal workspace;
 --       - a stage's parent must be a workflow item; stages have no subtasks;
 --       - a workflow item cannot be COMPLETED while a stage is open;
+--       - a production stage is COMPLETED (approved) only by an Admin or
+--         Operational Manager who manages the item -- never by an Individual,
+--         including the stage's own owner;
 --       - workflow_type / stage_kind / department_id may be changed only by
 --         someone who can assign or fully edit the task (assignees cannot).
 --   * public.task_status_history: one row per status change, written only by
@@ -59,6 +62,22 @@ begin
          is distinct from (old.workflow_type, old.stage_kind, old.department_id)
      and not (private.can_assign_task(old.id) or private.can_edit_or_delete_own_task(old.id)) then
     raise exception 'Only the task''s manager can change its workflow, stage or department' using errcode = '42501';
+  end if;
+
+  -- Stage approval: the owner submits a production stage (IN_REVIEW); only an
+  -- Admin or Operational Manager who manages the work item may complete it.
+  -- An Individual never completes a stage, even their own, whatever path the
+  -- update comes from. Publishing stages complete through
+  -- mark_publication_published (064); trusted server paths (no user) are not
+  -- affected.
+  if new.stage_kind is not null and new.stage_kind <> 'PUBLISHING'
+     and new.status = 'COMPLETED'
+     and (tg_op = 'INSERT' or old.status is distinct from 'COMPLETED')
+     and (select auth.uid()) is not null
+     and (private.current_user_role() is distinct from 'ADMIN'
+          and private.current_user_role() is distinct from 'OPERATIONAL_MANAGER'
+          or not (private.can_assign_task(new.parent_task_id) or private.can_edit_or_delete_own_task(new.parent_task_id))) then
+    raise exception 'Only the item''s coordinator or an authorised Admin or Operational Manager can approve a stage' using errcode = '42501';
   end if;
 
   if new.workflow_type <> 'NONE' then

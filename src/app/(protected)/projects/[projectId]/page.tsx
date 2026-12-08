@@ -44,7 +44,9 @@ export default async function ProjectPage({ params, searchParams }: PageProps<"/
   const status = get("status");
   const view = get("view") === "board" ? "board" : "list";
 
-  const isSuperAdmin = session.profile.role === "SUPER_ADMIN";
+  // Only the Operational Manager grants project access to people from other
+  // workspaces (065); the Super Admin sees the list read-only.
+  const managesAccess = session.profile.role === "OPERATIONAL_MANAGER";
   const [tasks, members, clients, mayCreate, collaborators, employees] = await Promise.all([
     listTasks({
       workspaceId: project.workspaceId,
@@ -64,7 +66,7 @@ export default async function ProjectPage({ params, searchParams }: PageProps<"/
     canCreateProjects(project.workspaceId, session.user.id, session.profile.role),
     // People from other workspaces with access to this project (030; RLS-scoped).
     session.profile.role === "INDIVIDUAL" ? Promise.resolve([]) : listProjectCollaborators(project.id),
-    isSuperAdmin ? listActiveEmployees() : Promise.resolve([]),
+    managesAccess ? listActiveEmployees() : Promise.resolve([]),
   ]);
 
   const memberOptions = [
@@ -80,7 +82,7 @@ export default async function ProjectPage({ params, searchParams }: PageProps<"/
   ];
   const memberIds = new Set(members.map((m) => m.userId));
   const collaboratorIds = new Set(collaborators.map((c) => c.userId));
-  const accessCandidates = employees.filter((e) => !memberIds.has(e.userId) && !collaboratorIds.has(e.userId));
+  const accessCandidates = employees.filter((e) => !memberIds.has(e.userId) && !collaboratorIds.has(e.userId) && e.userId !== session.user.id);
   const role = session.profile.role;
   const userId = session.user.id;
   // Same rule as the projects update policy (migration 020); RLS enforces it again.
@@ -228,7 +230,7 @@ export default async function ProjectPage({ params, searchParams }: PageProps<"/
         {showAccess ? (
           <TabsContent value="access">
             <Section title="Access from other workspaces" icon={Users}>
-              <ProjectAccess projectId={project.id} collaborators={collaborators} candidates={accessCandidates} canManage={isSuperAdmin} />
+              <ProjectAccess projectId={project.id} collaborators={collaborators} candidates={accessCandidates} canManage={managesAccess} />
             </Section>
           </TabsContent>
         ) : null}

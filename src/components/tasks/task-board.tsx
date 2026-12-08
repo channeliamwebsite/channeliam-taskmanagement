@@ -28,6 +28,10 @@ export function TaskBoard({ tasks, today }: { tasks: TaskRow[]; today: string })
       toast.error("You can't change the status of this task.");
       return;
     }
+    if (status === "COMPLETED" && task.canComplete === false) {
+      toast.error("Submit it for review instead -- an Admin or Operational Manager approves workflow stages.");
+      return;
+    }
     startTransition(async () => {
       moveTask({ id: taskId, status });
       const result = await updateTaskStatus(taskId, status);

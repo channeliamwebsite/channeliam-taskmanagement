@@ -8,6 +8,7 @@ import { isCarriedForward as isCarriedForwardPure, taskFlags as taskFlagsPure } 
 import { createClient } from "@/lib/supabase/server";
 import { canAssignTaskAs, canEditOrDeleteOwnTaskAs, canManageTaskAs } from "@/lib/task-permissions";
 import { PAGE_SIZE as PAGE_LIMIT, assigneeFilters, chunk, fetchAllPages, sortTaskRows, taskOrder, type TaskSort } from "@/lib/task-query";
+import { canCompleteDirectly, type StageKind } from "@/lib/workflow";
 import { loadError } from "./errors";
 
 export type AssigneeSummary = {
@@ -36,6 +37,8 @@ export type TaskSummary = {
   /** Set only on a generated occurrence (migration 054); null for every manually-created task. */
   recurringScheduleId: string | null;
   progress: number;
+  /** Workflow stage kind (063); null for every ordinary task and subtask. */
+  stageKind: StageKind | null;
   parentTaskId: string | null;
   projectId: string;
   projectName: string | null;
@@ -55,7 +58,7 @@ export type TaskSummary = {
 
 const TASK_SUMMARY_SELECT = `
   id, title, status, priority, task_type, start_date, scheduled_date, due_date, scheduled_time, due_at,
-  recurring_schedule_id, progress,
+  recurring_schedule_id, progress, stage_kind,
   parent_task_id, project_id, created_by, created_at, updated_at, completed_at,
   project:projects!tasks_project_id_fkey(name, client_id, client_name, client:clients!projects_client_id_fkey(name)),
   assignees:task_assignees!task_assignees_task_id_fkey(
@@ -77,6 +80,7 @@ type TaskSummaryRow = {
   due_at: string | null;
   recurring_schedule_id: string | null;
   progress: number;
+  stage_kind: StageKind | null;
   parent_task_id: string | null;
   project_id: string;
   created_by: string | null;
@@ -108,6 +112,7 @@ function toSummary(row: TaskSummaryRow, counts?: Map<string, { total: number; do
     dueAt: row.due_at,
     recurringScheduleId: row.recurring_schedule_id,
     progress: row.progress,
+    stageKind: row.stage_kind ?? null,
     parentTaskId: row.parent_task_id,
     projectId: row.project_id,
     projectName: row.project?.name ?? null,
@@ -361,7 +366,7 @@ export type TaskDetail = TaskSummary & {
   parent: { id: string; title: string } | null;
   ancestors: { id: string; title: string }[];
   subtasks: TaskSummary[];
-  permissions: { canManage: boolean; canEdit: boolean; canAssign: boolean; canUpdateStatus: boolean; canDelete: boolean };
+  permissions: { canManage: boolean; canEdit: boolean; canAssign: boolean; canUpdateStatus: boolean; canComplete: boolean; canDelete: boolean };
 };
 
 export const getTask = cache(async (taskId: string, session: Session): Promise<TaskDetail | null> => {
@@ -445,6 +450,8 @@ export const getTask = cache(async (taskId: string, session: Session): Promise<T
       canEdit,
       canAssign,
       canUpdateStatus: canEdit || isAssignee,
+      // Workflow stages: only an approver completes a production stage (063).
+      canComplete: (canEdit || isAssignee) && canCompleteDirectly(summary.stageKind, role, canAssign || canEdit),
       // Mirrors the "tasks: creators can delete their own tasks" policy (045):
       // creator-only, AND-ed with manage rights. No Super Admin branch.
       canDelete: row.created_by === userId && canEdit,
@@ -508,37 +515,47 @@ export async function getParentCandidates(projectId: string, excludeTaskId?: str
 export function toTaskRows(tasks: TaskSummary[], session: Session, today = todayISO()) {
   const userId = session.user.id;
   const role = session.profile.role;
-  return tasks.map((t) => ({
-    id: t.id,
-    title: t.title,
-    status: t.status,
-    priority: t.priority,
-    scheduledDate: t.scheduledDate,
-    dueDate: t.dueDate,
-    scheduledTime: t.scheduledTime,
-    dueAt: t.dueAt,
-    progress: t.progress,
-    parentTaskId: t.parentTaskId,
-    projectName: t.projectName,
-    clientName: t.clientName,
-    subtaskTotal: t.subtaskTotal,
-    subtaskDone: t.subtaskDone,
-    assignees: t.assignees.map((a) => ({ userId: a.userId, name: a.fullName || a.email || "Unknown user" })),
-    flags: taskFlags(t, today),
-    canUpdateStatus:
+  return tasks.map((t) => {
+    const isAssignee = t.assignees.some((a) => a.userId === userId);
+    const canUpdateStatus =
       role === "SUPER_ADMIN" ||
-      t.assignees.some((a) => a.userId === userId) ||
+      isAssignee ||
       (role === "ADMIN" && (t.createdBy === userId || t.assignees.some((a) => a.assignedBy === userId))) ||
       // Mirrors canEditOrDeleteOwnTaskAs (045): Operational Manager only for
       // tasks it personally created.
-      (role === "OPERATIONAL_MANAGER" && t.createdBy === userId),
-    // Mirrors the "tasks: creators can delete their own tasks" RLS policy
-    // (045): creator-only, and only Admin/Operational Manager ever have
-    // delete rights at all (same as getTask's own canDelete, which also
-    // checks canEditOrDeleteOwnTaskAs -- redundant here, since createdBy ===
-    // userId alone already satisfies that function for both roles).
-    canDelete: (role === "ADMIN" || role === "OPERATIONAL_MANAGER") && t.createdBy === userId,
-  }));
+      (role === "OPERATIONAL_MANAGER" && t.createdBy === userId);
+    // Workflow stages (063): best-effort hint -- an Operational Manager, or an
+    // Admin on the stage, may approve; Individuals never (the database decides).
+    const approver =
+      role === "OPERATIONAL_MANAGER" ||
+      (role === "ADMIN" && (isAssignee || t.createdBy === userId || t.assignees.some((a) => a.assignedBy === userId)));
+    return {
+      id: t.id,
+      title: t.title,
+      status: t.status,
+      priority: t.priority,
+      scheduledDate: t.scheduledDate,
+      dueDate: t.dueDate,
+      scheduledTime: t.scheduledTime,
+      dueAt: t.dueAt,
+      progress: t.progress,
+      parentTaskId: t.parentTaskId,
+      projectName: t.projectName,
+      clientName: t.clientName,
+      subtaskTotal: t.subtaskTotal,
+      subtaskDone: t.subtaskDone,
+      assignees: t.assignees.map((a) => ({ userId: a.userId, name: a.fullName || a.email || "Unknown user" })),
+      flags: taskFlags(t, today),
+      canUpdateStatus,
+      canComplete: canUpdateStatus && canCompleteDirectly(t.stageKind, role, approver),
+      // Mirrors the "tasks: creators can delete their own tasks" RLS policy
+      // (045): creator-only, and only Admin/Operational Manager ever have
+      // delete rights at all (same as getTask's own canDelete, which also
+      // checks canEditOrDeleteOwnTaskAs -- redundant here, since createdBy ===
+      // userId alone already satisfies that function for both roles).
+      canDelete: (role === "ADMIN" || role === "OPERATIONAL_MANAGER") && t.createdBy === userId,
+    };
+  });
 }
 
 /** Carry-forward rules live in a pure module (unit-tested); re-exported here. */

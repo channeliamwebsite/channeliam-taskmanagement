@@ -31,6 +31,7 @@ export function TaskHeaderActions({
   isCompleted,
   canManage,
   canUpdateStatus,
+  canComplete = true,
   canDelete,
   editValues,
   parentCandidates,
@@ -42,6 +43,8 @@ export function TaskHeaderActions({
   isCompleted: boolean;
   canManage: boolean;
   canUpdateStatus: boolean;
+  /** False for a workflow stage the viewer may not approve (063): no Mark complete. */
+  canComplete?: boolean;
   canDelete: boolean;
   editValues: TaskFormValues;
   parentCandidates: { id: string; title: string }[];
@@ -62,7 +65,7 @@ export function TaskHeaderActions({
 
   return (
     <>
-      {canUpdateStatus && !isCompleted ? (
+      {canUpdateStatus && canComplete && !isCompleted ? (
         <Button
           variant="outline"
           className="h-9"

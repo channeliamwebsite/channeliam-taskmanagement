@@ -3,6 +3,8 @@
 -- PUBLISHING until 063 is rolled back). Publication rows are dropped.
 begin;
 drop function if exists public.verify_publication(uuid);
+drop trigger if exists complete_verified_work_item on public.task_publications;
+drop function if exists private.complete_verified_work_item();
 drop function if exists public.mark_publication_published(uuid, text, timestamptz);
 drop function if exists public.create_work_item(uuid, text, public.workflow_type, uuid, uuid, text, public.priority_level, date, jsonb, jsonb);
 drop trigger if exists auto_handover_after_stage on public.tasks;

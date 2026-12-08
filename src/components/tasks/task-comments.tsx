@@ -23,11 +23,14 @@ export function TaskComments({
   comments,
   currentUserId,
   canModerate,
+  readOnly = false,
 }: {
   taskId: string;
   comments: CommentView[];
   currentUserId: string;
   canModerate: boolean;
+  /** Super Admin: reads the conversation but cannot comment (065). */
+  readOnly?: boolean;
 }) {
   const [text, setText] = useState("");
   const [pending, startTransition] = useTransition();
@@ -53,7 +56,7 @@ export function TaskComments({
         <ul className="grid gap-4">
           {comments.map((c) => {
             const name = c.authorName ?? "Former user";
-            const canDelete = c.userId === currentUserId || canModerate;
+            const canDelete = !readOnly && (c.userId === currentUserId || canModerate);
             return (
               <li key={c.id} className="flex gap-3">
                 <UserAvatar name={name} seed={c.userId ?? c.id} size="sm" className="mt-0.5" />
@@ -86,6 +89,7 @@ export function TaskComments({
           })}
         </ul>
       )}
+      {readOnly ? null : (
       <form onSubmit={onSubmit} className="grid gap-2">
         <label htmlFor="new-comment" className="sr-only">
           Add a comment
@@ -106,6 +110,7 @@ export function TaskComments({
           </Button>
         </div>
       </form>
+      )}
     </div>
   );
 }

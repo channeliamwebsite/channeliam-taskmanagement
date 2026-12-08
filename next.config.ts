@@ -8,6 +8,13 @@ const nextConfig: NextConfig = {
     serverActions: {
       bodySizeLimit: "3mb",
     },
+    // Keep pages the user has just visited in the browser's own memory for 30 s,
+    // so switching back to a tab shows it instantly instead of re-rendering it
+    // on the server. Per browser tab only (nothing shared, nothing on disk);
+    // every Server Action clears it after a change (src/lib/refresh-all.ts).
+    staleTimes: {
+      dynamic: 30,
+    },
   },
   // The service worker must never be served stale, or a fixed version could not reach installed apps.
   async headers() {

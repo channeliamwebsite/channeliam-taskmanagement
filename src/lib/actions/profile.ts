@@ -1,6 +1,6 @@
 "use server";
 
-import { refresh } from "next/cache";
+import { refresh } from "@/lib/refresh-all";
 
 import { NOT_PERMITTED, cleanText, dbError, fail, getActor, ok, type ActionResult } from "./shared";
 

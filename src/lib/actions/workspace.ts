@@ -1,6 +1,6 @@
 "use server";
 
-import { refresh } from "next/cache";
+import { refresh } from "@/lib/refresh-all";
 import { cookies } from "next/headers";
 
 import { isRole, type UserRole } from "@/lib/auth/roles";

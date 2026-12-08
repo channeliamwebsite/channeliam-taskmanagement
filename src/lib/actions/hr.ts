@@ -1,6 +1,6 @@
 "use server";
 
-import { refresh } from "next/cache";
+import { refresh } from "@/lib/refresh-all";
 import { after } from "next/server";
 
 import { isIsoDate, validateLeaveInput, validateRecordLeaveInput, type LeaveInput, type RecordLeaveInput } from "@/lib/hr/leave";

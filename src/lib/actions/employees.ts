@@ -1,6 +1,6 @@
 "use server";
 
-import { refresh } from "next/cache";
+import { refresh } from "@/lib/refresh-all";
 
 import { authLinkUrl, confirmRedirect, resetRequestError } from "@/lib/auth/email-links";
 import { appOrigin } from "@/lib/auth/origin";

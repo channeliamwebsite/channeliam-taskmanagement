@@ -1,6 +1,6 @@
 "use server";
 
-import { refresh } from "next/cache";
+import { refresh } from "@/lib/refresh-all";
 
 import { requireSession } from "@/lib/auth/dal";
 import { taskSetImpact } from "@/lib/data/deletion-impact";

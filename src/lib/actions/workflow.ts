@@ -1,6 +1,6 @@
 "use server";
 
-import { refresh } from "next/cache";
+import { refresh } from "@/lib/refresh-all";
 
 import { isPriority, type Priority } from "@/lib/domain";
 import { isDestination, isStageKind, isWorkflowType, type Destination, type StageKind, type WorkflowType } from "@/lib/workflow";

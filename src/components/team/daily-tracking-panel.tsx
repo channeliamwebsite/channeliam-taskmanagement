@@ -128,6 +128,7 @@ export function DailyTrackingPanel({
                       <button
                         type="button"
                         onClick={() => toggle(e.userId)}
+                        data-touch-target
                         className="flex items-center gap-2 text-left"
                         aria-expanded={isOpen}
                         aria-label={`${isOpen ? "Hide" : "Show"} ${e.name}'s report`}

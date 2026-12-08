@@ -161,7 +161,7 @@ export function TaskList({
               <Link
                 href={`/tasks/${node.id}`}
                 className={cn(
-                  "block truncate text-sm font-medium hover:underline",
+                  "line-clamp-2 text-sm font-medium break-words hover:underline xl:block xl:truncate",
                   node.status === "COMPLETED" && "text-muted-foreground line-through",
                 )}
               >

@@ -367,18 +367,24 @@ export type TaskDetail = TaskSummary & {
 export const getTask = cache(async (taskId: string, session: Session): Promise<TaskDetail | null> => {
   const supabase = await createClient();
 
-  const { data, error } = await supabase
-    .from("tasks")
-    .select(
-      `${TASK_SUMMARY_SELECT}, description, estimated_hours, actual_hours, workspace_id,
-       creator:profiles!tasks_created_by_fkey(full_name, email),
-       projectInfo:projects!tasks_project_id_fkey(owner_id, created_by)`,
-    )
-    .eq("id", taskId)
-    .maybeSingle();
+  // The task and its direct subtasks only need the id: one round trip, not two.
+  const [{ data, error }, { data: children, error: childError }] = await Promise.all([
+    supabase
+      .from("tasks")
+      .select(
+        `${TASK_SUMMARY_SELECT}, description, estimated_hours, actual_hours, workspace_id,
+         creator:profiles!tasks_created_by_fkey(full_name, email),
+         projectInfo:projects!tasks_project_id_fkey(owner_id, created_by)`,
+      )
+      .eq("id", taskId)
+      .maybeSingle(),
+    supabase.from("tasks").select(TASK_SUMMARY_SELECT).eq("parent_task_id", taskId).order("created_at"),
+  ]);
 
   if (error) throw loadError("Failed to load task", error);
   if (!data) return null;
+  if (childError) throw loadError("Failed to load subtasks", childError);
+  const childRows = children as unknown as TaskSummaryRow[];
 
   const row = data as unknown as TaskSummaryRow & {
     description: string | null;
@@ -389,28 +395,24 @@ export const getTask = cache(async (taskId: string, session: Session): Promise<T
     projectInfo: { owner_id: string | null; created_by: string | null } | null;
   };
 
-  // Ancestor chain (breadcrumb). Hidden ancestors simply end the chain.
-  const ancestors: { id: string; title: string }[] = [];
-  let parentId = row.parent_task_id;
-  for (let depth = 0; parentId && depth < 20; depth++) {
-    const { data: parent } = await supabase
-      .from("tasks")
-      .select("id, title, parent_task_id")
-      .eq("id", parentId)
-      .maybeSingle();
-    if (!parent) break;
-    ancestors.unshift({ id: parent.id, title: parent.title });
-    parentId = parent.parent_task_id;
-  }
-
-  const { data: children, error: childError } = await supabase
-    .from("tasks")
-    .select(TASK_SUMMARY_SELECT)
-    .eq("parent_task_id", taskId)
-    .order("created_at");
-  if (childError) throw loadError("Failed to load subtasks", childError);
-  const childRows = children as unknown as TaskSummaryRow[];
-  const counts = await subtaskCounts([row.id, ...childRows.map((c) => c.id)]);
+  // Ancestor chain (breadcrumb), fetched while the subtask counts load.
+  // Hidden ancestors simply end the chain.
+  const loadAncestors = async () => {
+    const chain: { id: string; title: string }[] = [];
+    let parentId = row.parent_task_id;
+    for (let depth = 0; parentId && depth < 20; depth++) {
+      const { data: parent } = await supabase
+        .from("tasks")
+        .select("id, title, parent_task_id")
+        .eq("id", parentId)
+        .maybeSingle();
+      if (!parent) break;
+      chain.unshift({ id: parent.id, title: parent.title });
+      parentId = parent.parent_task_id;
+    }
+    return chain;
+  };
+  const [ancestors, counts] = await Promise.all([loadAncestors(), subtaskCounts([row.id, ...childRows.map((c) => c.id)])]);
 
   const summary = toSummary(row, counts);
   const userId = session.user.id;

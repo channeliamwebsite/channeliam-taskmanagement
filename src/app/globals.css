@@ -236,4 +236,62 @@
   ::selection {
     background: color-mix(in oklch, var(--primary) 22%, transparent);
   }
+  /*
+   * Horizontal scroll boxes (wide tables on phones) contain their absolutely
+   * positioned children -- e.g. a table header's sr-only label -- which would
+   * otherwise escape the scroll box and widen the whole page. Base layer, so an
+   * explicit absolute / sticky / fixed utility still wins. (Attribute selector:
+   * a plain `.overflow-x-auto` rule here is merged away by the Tailwind build.)
+   */
+  [class~="overflow-x-auto"] {
+    position: relative;
+  }
+}
+
+/* Toast distance from the bottom: clears the fixed tab bar shown below lg (app-shell). */
+:root {
+  --toast-bottom: 24px;
+}
+@media (width < 64rem) {
+  :root {
+    --toast-bottom: calc(4.5rem + env(safe-area-inset-bottom));
+  }
+}
+
+/*
+ * Touch devices (phones, tablets, touch laptops in tablet mode): every control
+ * gets a >= 44px hit area and form fields use 16px text, so iOS Safari does
+ * not zoom the page when a field is focused. Unlayered on purpose so it wins
+ * over the compact desktop sizes (h-7 / h-8 / text-xs) set by utilities.
+ * Mouse / trackpad users keep the dense desktop layout unchanged.
+ */
+@media (pointer: coarse) {
+  [data-slot="button"],
+  [data-slot="select-trigger"],
+  [data-slot="dropdown-menu-trigger"],
+  [data-slot="tabs-trigger"],
+  [data-slot="dropdown-menu-item"],
+  [data-slot="dropdown-menu-checkbox-item"],
+  [data-slot="dropdown-menu-radio-item"],
+  [data-slot="select-item"],
+  [data-touch-target] {
+    min-height: 2.75rem;
+  }
+  [data-slot="button"] {
+    min-width: 2.75rem;
+  }
+  select,
+  textarea,
+  input:not([type="checkbox"], [type="radio"], [type="range"], [type="file"], [type="color"]) {
+    font-size: max(16px, 1em);
+  }
+  select,
+  input:not([type="checkbox"], [type="radio"], [type="range"], [type="file"], [type="color"], [type="hidden"]) {
+    min-height: 2.75rem;
+  }
+  input[type="checkbox"],
+  input[type="radio"] {
+    width: 1.25rem;
+    height: 1.25rem;
+  }
 }

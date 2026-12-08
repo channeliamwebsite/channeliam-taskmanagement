@@ -41,17 +41,17 @@ export function StatCard({
   const t = STAT_TONES[tone];
   const body = (
     <>
-      <span className={cn("flex size-11 shrink-0 items-center justify-center rounded-full", t.icon)}>
-        <Icon className="size-5" aria-hidden="true" />
+      <span className={cn("flex size-9 shrink-0 items-center justify-center rounded-full sm:size-11", t.icon)}>
+        <Icon className="size-[18px] sm:size-5" aria-hidden="true" />
       </span>
       <span className="min-w-0">
-        <span className="block truncate text-sm font-medium text-muted-foreground">{label}</span>
+        <span className="line-clamp-2 block text-[13px] leading-snug font-medium text-muted-foreground sm:truncate sm:text-sm">{label}</span>
         <span className={cn("block text-2xl leading-tight font-semibold tracking-tight tabular-nums", t.value)}>{value}</span>
         {hint ? <span className="block truncate text-xs text-muted-foreground">{hint}</span> : null}
       </span>
     </>
   );
-  const cls = cn("flex items-center gap-3.5 rounded-xl border border-border/80 bg-gradient-to-br p-4 shadow-card", t.card);
+  const cls = cn("flex items-center gap-2.5 rounded-xl border border-border/80 bg-gradient-to-br p-3 shadow-card sm:gap-3.5 sm:p-4", t.card);
   return href ? (
     <Link href={href} className={cn(cls, "transition-shadow outline-none hover:shadow-pop focus-visible:ring-3 focus-visible:ring-ring/40")}>
       {body}

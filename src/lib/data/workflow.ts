@@ -101,7 +101,8 @@ const ITEM_SELECT = `
 `;
 const STAGE_SELECT = `
   id, title, status, stage_kind, parent_task_id, department_id, due_date, created_at, completed_at,
-  assignees:task_assignees!task_assignees_task_id_fkey(user_id, is_primary, assigned_at, profile:profiles!task_assignees_user_id_fkey(full_name, email))
+  assignees:task_assignees!task_assignees_task_id_fkey(user_id, is_primary, assigned_at, profile:profiles!task_assignees_user_id_fkey(full_name, email)),
+  history:task_status_history(from_status, to_status, changed_at)
 `;
 const PUB_SELECT = `
   id, work_item_id, destination, is_required, assignee_id, task_id, scheduled_at, published_at, published_by, published_url, verified_at, verified_by,
@@ -121,6 +122,8 @@ type ItemRow = {
 type StageRow = {
   id: string; title: string; status: TaskStatus; stage_kind: StageKind; parent_task_id: string; department_id: string | null;
   due_date: string | null; created_at: string; completed_at: string | null; assignees: AssigneeRow[];
+  /** Embedded task_status_history rows (same RLS as a direct read); unordered. */
+  history: { from_status: TaskStatus | null; to_status: TaskStatus; changed_at: string }[] | null;
 };
 type PubRow = {
   id: string; work_item_id: string; destination: Destination; is_required: boolean; assignee_id: string | null; task_id: string | null;
@@ -155,14 +158,21 @@ async function loadHistory(supabase: Supabase, taskIds: string[]) {
   return map;
 }
 
-/** Stages, publications and history for the given items: three queries in parallel. */
+/**
+ * Stages (with their status history embedded), publications and the items'
+ * own history: three queries in one parallel round trip.
+ */
 async function assemble(supabase: Supabase, items: ItemRow[]): Promise<{ items: WorkItem[]; history: Map<string, HistoryRow[]> }> {
   const ids = items.map((i) => i.id);
-  const [stages, pubs] = await Promise.all([
+  const [stages, pubs, history] = await Promise.all([
     inChunks<StageRow>(ids, (part) => supabase.from("tasks").select(STAGE_SELECT).in("parent_task_id", part).not("stage_kind", "is", null).order("created_at"), "workflow stages"),
     inChunks<PubRow>(ids, (part) => supabase.from("task_publications").select(PUB_SELECT).in("work_item_id", part).order("destination"), "publications"),
+    loadHistory(supabase, ids),
   ]);
-  const history = await loadHistory(supabase, [...ids, ...stages.map((s) => s.id)]);
+  for (const s of stages) {
+    const rows = [...(s.history ?? [])].sort((a, b) => a.changed_at.localeCompare(b.changed_at));
+    history.set(s.id, rows.map((r) => ({ fromStatus: r.from_status, toStatus: r.to_status, changedAt: r.changed_at })));
+  }
   const stageById = new Map(stages.map((s) => [s.id, s]));
 
   const result = items.map((i): WorkItem => {

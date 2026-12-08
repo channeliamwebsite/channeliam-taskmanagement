@@ -89,14 +89,14 @@ export default async function WorkflowPage({ searchParams }: PageProps<"/workflo
           </>
         }
       />
-      <nav className="mb-5 flex flex-wrap gap-2" aria-label="Departments">
+      <nav className="-mx-4 mb-5 flex gap-2 overflow-x-auto px-4 pb-1 sm:mx-0 sm:flex-wrap sm:overflow-visible sm:px-0 sm:pb-0" aria-label="Departments">
         {TABS.map((t) => (
           <Link
             key={t.key}
             href={`/workflow?dept=${t.key}`}
             aria-current={t.key === tab.key ? "page" : undefined}
             className={cn(
-              "inline-flex items-center gap-2 rounded-lg border px-3 py-2 text-sm font-medium",
+              "inline-flex min-h-11 shrink-0 items-center gap-2 rounded-lg border px-3 py-2 text-sm font-medium sm:min-h-0",
               t.key === tab.key ? "border-primary bg-brand-soft text-brand-soft-foreground" : "border-border bg-card hover:bg-accent",
             )}
           >

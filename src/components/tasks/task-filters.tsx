@@ -1,9 +1,9 @@
 "use client";
 
-import { CalendarDays, KanbanSquare, List, X } from "lucide-react";
+import { CalendarDays, KanbanSquare, List, SlidersHorizontal, X } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { useTransition } from "react";
+import { useState, useTransition } from "react";
 
 import { Button } from "@/components/ui/button";
 import { NativeSelect } from "@/components/ui/native-select";
@@ -35,6 +35,9 @@ export function TaskFilters({
   const pathname = usePathname();
   const params = useSearchParams();
   const [pending, startTransition] = useTransition();
+  // Below lg the less-used filters fold away behind a Filters button, so the
+  // task list starts on the first screen of a phone (client stays visible).
+  const [moreOpen, setMoreOpen] = useState(false);
 
   function update(key: string, value: string | null) {
     const next = new URLSearchParams(params.toString());
@@ -51,13 +54,15 @@ export function TaskFilters({
   const hasFilters = FILTER_KEYS.some((k) => params.get(k));
   const departments = [...new Set(members.map((m) => m.team?.trim()).filter((t): t is string => Boolean(t)))].sort((a, b) => a.localeCompare(b));
   const clientFilter = params.get("client");
+  const activeMore = ["project", "assignee", "status", "priority", "dept", "startFrom", "startTo", "dueFrom", "dueTo", "sort"].filter((k) => params.get(k)).length;
+  const foldable = cn("col-span-2", !moreOpen && "max-lg:hidden");
   const projectChoices = projects.filter((p) => !clientFilter || (clientFilter === "none" ? !p.clientId : p.clientId === clientFilter));
 
   return (
     <div className={cn("mb-4 flex flex-col gap-3", pending && "opacity-70")}>
       <div className="flex flex-wrap items-center gap-2">
         {showScope ? (
-          <div className="inline-flex rounded-lg border bg-muted/40 p-0.5" role="tablist" aria-label="Task scope">
+          <div className="inline-flex max-w-full overflow-x-auto rounded-lg border bg-muted/40 p-0.5" role="tablist" aria-label="Task scope">
             {[
               ["mine", "Assigned to me"],
               ["created", "Created by me"],
@@ -70,7 +75,7 @@ export function TaskFilters({
                 aria-selected={scope === value}
                 onClick={() => update("scope", value === "mine" ? null : value)}
                 className={cn(
-                  "rounded-md px-2.5 py-1 text-xs font-medium transition-colors",
+                  "shrink-0 rounded-md px-2.5 py-1 text-xs font-medium whitespace-nowrap transition-colors pointer-coarse:min-h-10 pointer-coarse:text-[13px]",
                   scope === value ? "bg-background text-foreground shadow-xs" : "text-muted-foreground hover:text-foreground",
                 )}
               >
@@ -85,7 +90,7 @@ export function TaskFilters({
             role="tab"
             aria-selected={view === "list"}
             onClick={() => update("view", null)}
-            className={cn("inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-xs font-medium", view === "list" ? "bg-background shadow-xs" : "text-muted-foreground")}
+            className={cn("inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-xs font-medium pointer-coarse:min-h-10 pointer-coarse:text-[13px]", view === "list" ? "bg-background shadow-xs" : "text-muted-foreground")}
           >
             <List className="size-3.5" aria-hidden="true" /> List
           </button>
@@ -95,7 +100,7 @@ export function TaskFilters({
               role="tab"
               aria-selected={view === "board"}
               onClick={() => update("view", "board")}
-              className={cn("inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-xs font-medium", view === "board" ? "bg-background shadow-xs" : "text-muted-foreground")}
+              className={cn("inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-xs font-medium pointer-coarse:min-h-10 pointer-coarse:text-[13px]", view === "board" ? "bg-background shadow-xs" : "text-muted-foreground")}
             >
               <KanbanSquare className="size-3.5" aria-hidden="true" /> Board
             </button>
@@ -103,14 +108,14 @@ export function TaskFilters({
           {showScope ? (
             <Link
               href={`/calendar${scope === "all" ? "?scope=all" : ""}`}
-              className="inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-xs font-medium text-muted-foreground hover:text-foreground"
+              className="inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-xs font-medium text-muted-foreground hover:text-foreground pointer-coarse:min-h-10 pointer-coarse:text-[13px]"
             >
               <CalendarDays className="size-3.5" aria-hidden="true" /> Calendar
             </Link>
           ) : null}
         </div>
       </div>
-      <div className="grid grid-cols-1 gap-2 sm:flex sm:flex-wrap sm:items-center">
+      <div className="grid grid-cols-[minmax(0,1fr)_auto] gap-2 sm:flex sm:flex-wrap sm:items-center">
         {showProject && clients.length ? (
           <NativeSelect
             aria-label="Filter by client"
@@ -133,12 +138,25 @@ export function TaskFilters({
             <option value="none">Internal / no client</option>
           </NativeSelect>
         ) : null}
+        <Button
+          type="button"
+          variant="outline"
+          className="h-9 lg:hidden"
+          aria-expanded={moreOpen}
+          onClick={() => setMoreOpen((o) => !o)}
+        >
+          <SlidersHorizontal aria-hidden="true" />
+          {moreOpen ? "Hide filters" : "Filters"}
+          {activeMore ? (
+            <span className="rounded-full bg-primary px-1.5 text-[11px] leading-4 font-semibold text-primary-foreground tabular-nums">{activeMore}</span>
+          ) : null}
+        </Button>
         {showProject ? (
           <NativeSelect
             aria-label="Filter by project"
             value={params.get("project") ?? ""}
             onChange={(e) => update("project", e.target.value || null)}
-            className="sm:w-48"
+            className={cn("sm:w-48", foldable)}
           >
             <option value="">All projects</option>
             {projectChoices.map((p) => (
@@ -152,7 +170,7 @@ export function TaskFilters({
           aria-label="Filter by assignee"
           value={params.get("assignee") ?? ""}
           onChange={(e) => update("assignee", e.target.value || null)}
-          className="sm:w-48"
+          className={cn("sm:w-48", foldable)}
         >
           <option value="">Any assignee</option>
           {members.map((m) => (
@@ -166,7 +184,7 @@ export function TaskFilters({
             aria-label="Filter by department"
             value={params.get("dept") ?? ""}
             onChange={(e) => update("dept", e.target.value || null)}
-            className="sm:w-48"
+            className={cn("sm:w-48", foldable)}
           >
             <option value="">Any department</option>
             {departments.map((d) => (
@@ -181,7 +199,7 @@ export function TaskFilters({
           aria-label="Filter by status"
           value={params.get("status") ?? ""}
           onChange={(e) => update("status", e.target.value || null)}
-          className="sm:w-40"
+          className={cn("sm:w-40", foldable)}
         >
           {openByDefault ? (
             <>
@@ -201,7 +219,7 @@ export function TaskFilters({
           aria-label="Filter by priority"
           value={params.get("priority") ?? ""}
           onChange={(e) => update("priority", e.target.value || null)}
-          className="sm:w-36"
+          className={cn("sm:w-36", foldable)}
         >
           <option value="">Any priority</option>
           {PRIORITIES.map((p) => (
@@ -214,7 +232,7 @@ export function TaskFilters({
           aria-label="Sort by"
           value={params.get("sort") ?? ""}
           onChange={(e) => update("sort", e.target.value || null)}
-          className="sm:w-40"
+          className={cn("sm:w-40", foldable)}
         >
           <option value="">Recently updated</option>
           <option value="due">Due date</option>
@@ -222,7 +240,7 @@ export function TaskFilters({
           <option value="priority">Priority</option>
         </NativeSelect>
       </div>
-      <div className="grid grid-cols-2 gap-2 text-xs text-muted-foreground sm:flex sm:flex-wrap sm:items-center">
+      <div className={cn("grid grid-cols-2 gap-2 text-xs text-muted-foreground sm:flex sm:flex-wrap sm:items-center", foldable)}>
         {(
           [
             ["startFrom", "Start from"],
@@ -241,6 +259,8 @@ export function TaskFilters({
             />
           </label>
         ))}
+      </div>
+      <div className="flex flex-wrap items-center gap-2 empty:hidden">
         {hasFilters ? (
           <Button
             variant="ghost"

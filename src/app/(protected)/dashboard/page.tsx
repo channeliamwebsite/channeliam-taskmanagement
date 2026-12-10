@@ -15,7 +15,9 @@ import {
   Users,
 } from "lucide-react";
 import type { Metadata } from "next";
-import type { ReactNode } from "react";
+import { Suspense, type ReactNode } from "react";
+
+import { Skeleton } from "@/components/ui/skeleton";
 import Link from "next/link";
 
 import { PriorityBadge, ProgressBar, ProjectStatusBadge, StatusBadge } from "@/components/app/badges";
@@ -37,8 +39,8 @@ import { buttonVariants } from "@/components/ui/button";
 import type { Session } from "@/lib/auth/dal";
 import { ROLE_LABELS } from "@/lib/auth/roles";
 import { listClients } from "@/lib/data/clients";
-import { loadDailyTracking } from "@/lib/data/daily-tracking-data";
-import { summarizeTracking } from "@/lib/daily-tracking";
+import { loadDailyReportTimes, loadDailyTrackingRows } from "@/lib/data/daily-tracking-data";
+import { summarizeTracking, type ReportTimes, type TrackingRow } from "@/lib/daily-tracking";
 import { computeDailySubmissionStats, groupSubmissionsByAssignee } from "@/lib/daily-tasks";
 import { loadError } from "@/lib/data/errors";
 import { loadTeamToday } from "@/lib/data/team-today-data";
@@ -215,6 +217,16 @@ export default async function DashboardPage({ searchParams }: PageProps<"/dashbo
   // same rule as /hr) -- kept as two separate values, exactly as before.
   const today = workspaceToday(workspace);
   const attendanceDay = todayISO(new Date(), BUSINESS_TIMEZONE);
+  // Super Admin's daily_tracking rows (the slowest call on this page) start now
+  // but are NOT awaited here: only the "Daily updates" section needs them, and
+  // it streams them in behind its own Suspense boundary (DailyUpdatesSection),
+  // so the rest of the dashboard no longer waits for them. Same query as before.
+  const trackingRows: Promise<TrackingRow[]> | null = isSuperAdmin
+    ? Promise.all(departmentWorkspaces.map((w) => loadDailyTrackingRows(w.id))).then((results) => results.flat())
+    : null;
+  // Mark the rejection as handled until DailyUpdatesSection awaits it (an error
+  // still surfaces there, in that section's render).
+  trackingRows?.catch(() => {});
   const [
     [
       tasks,
@@ -223,7 +235,7 @@ export default async function DashboardPage({ searchParams }: PageProps<"/dashbo
       team,
       projectOptions,
       myReport,
-      tracking,
+      dailyReports,
       canCreate,
       clients,
       assignedProjectIds,
@@ -255,18 +267,16 @@ export default async function DashboardPage({ searchParams }: PageProps<"/dashbo
       isIndividual ? myReportToday(workspace.id, session.user.id, workspaceToday(workspace)) : Promise.resolve(null),
       // Automatic morning report vs. live tasks (migration 011), super admins only.
       isSuperAdmin
-        ? Promise.all(departmentWorkspaces.map((w) => loadDailyTracking(w.id, workspaceToday(workspace)))).then((results) => {
-            const rows = results.flatMap((r) => r.rows);
+        ? Promise.all(departmentWorkspaces.map((w) => loadDailyReportTimes(w.id, workspaceToday(workspace)))).then((results) => {
             // One daily_reports row per (user, workspace, date); an employee who
             // belongs to more than one department workspace keeps the first
             // workspace's report, consistent with getCompanyWideMembers()'s own
             // "first workspace wins" rule, so a report is never attributed to a
             // department other than the one that employee is actually shown under.
             const seen = new Set<string>();
-            const reports = results.flatMap((r) => r.reports).filter((r) => (seen.has(r.userId) ? false : (seen.add(r.userId), true)));
-            return { rows, reports };
+            return results.flat().filter((r) => (seen.has(r.userId) ? false : (seen.add(r.userId), true)));
           })
-        : Promise.resolve({ rows: [], reports: [] }),
+        : Promise.resolve([] as ReportTimes[]),
       // Add project on the admin dashboard: same rule as the Projects page; createProject and RLS enforce it again.
       isAdmin ? canCreateProjects(workspace.id, session.user.id, session.profile.role) : Promise.resolve(false),
       // RLS-scoped to the active workspace, so the picker lists only clients the admin can attach a project to.
@@ -334,7 +344,8 @@ export default async function DashboardPage({ searchParams }: PageProps<"/dashbo
         attendance={attendance}
         attendanceStatusByUser={attendanceStatusByUser}
         name={name}
-        tracking={tracking}
+        dailyReports={dailyReports}
+        trackingRows={trackingRows!}
         pendingLeave={pendingLeave}
         workspaceNameById={workspaceNameById}
         taskStatusCounts={taskStatusCounts}
@@ -441,7 +452,10 @@ type SuperAdminProps = Props & {
   attendance: DashboardCounts;
   attendanceStatusByUser: Map<string, ReportStatus | undefined>;
   name: string;
-  tracking: Awaited<ReturnType<typeof loadDailyTracking>>;
+  /** Today's daily_reports timestamps (fast), deduplicated across department workspaces. */
+  dailyReports: ReportTimes[];
+  /** daily_tracking rows, still loading: awaited only inside DailyUpdatesSection. */
+  trackingRows: Promise<TrackingRow[]>;
   pendingLeave: Awaited<ReturnType<typeof listLeaveForReview>>;
   workspaceNameById: Map<string, string>;
   /** Company-wide task aggregates (migration 053's company_*_task_counts RPCs), replacing `tasks` for this branch. */
@@ -471,7 +485,8 @@ function SuperAdminDashboard({
   members,
   today,
   name,
-  tracking,
+  dailyReports,
+  trackingRows,
   range,
   attendance,
   attendanceStatusByUser,
@@ -492,10 +507,10 @@ function SuperAdminDashboard({
   // Project -> owning department's name, for the Client & project progress
   // table below (projectProgress's ProjectInput carries no workspace label).
   const projectWorkspaceName = new Map(projects.map((p) => [p.id, workspaceNameById.get(p.workspaceId)]));
-  const summaries = new Map(summarizeTracking(employees.map((e) => e.userId), tracking.rows, tracking.reports).map((s) => [s.userId, s]));
-  const reportsBy = new Map(tracking.reports.map((r) => [r.userId, r]));
+  const reportsBy = new Map(dailyReports.map((r) => [r.userId, r]));
   const morningDone = employees.filter((e) => reportsBy.get(e.userId)?.morningSubmittedAt).length;
   const eveningDone = employees.filter((e) => reportsBy.get(e.userId)?.eveningSubmittedAt).length;
+  const dailyUpdatesDescription = `Today · ${morningDone}/${employees.length} morning plans · ${eveningDone}/${employees.length} evening reports`;
 
   // Each piece of work counted once (parents through their subtasks, cancelled excluded).
   const counts = taskStatusCounts;
@@ -635,55 +650,9 @@ function SuperAdminDashboard({
 
       {/* 4 · 5 */}
       <div className="mb-6 grid gap-6 xl:grid-cols-2">
-        <Section
-          title="Daily updates"
-          icon={ClipboardCheck}
-          description={`Today · ${morningDone}/${employees.length} morning plans · ${eveningDone}/${employees.length} evening reports`}
-          action={
-            <Link href="/reports" className={sectionLinkClass}>
-              View all →
-            </Link>
-          }
-        >
-          <Tabs defaultValue="morning">
-            <TabsList className="mb-3">
-              <TabsTrigger value="morning">Morning plans</TabsTrigger>
-              <TabsTrigger value="evening">Evening reports</TabsTrigger>
-              <TabsTrigger value="status">Status</TabsTrigger>
-            </TabsList>
-            <TabsContent value="morning">
-              <ReportTable
-                rows={employees.map((e) => ({ ...e, detail: `${summaries.get(e.userId)?.morning ?? 0} planned · ${summaries.get(e.userId)?.added ?? 0} added`, at: reportsBy.get(e.userId)?.morningSubmittedAt ?? null }))}
-                detailHead="Morning plan"
-              />
-            </TabsContent>
-            <TabsContent value="evening">
-              <ReportTable
-                rows={employees.map((e) => {
-                  const r = reportsBy.get(e.userId);
-                  const s = summaries.get(e.userId);
-                  return { ...e, detail: `${s?.completed ?? 0} done · ${s?.inProgress ?? 0} in progress${r?.blockers ? " · blocker reported" : ""}`, at: r?.eveningSubmittedAt ?? null };
-                })}
-                detailHead="Evening report"
-              />
-            </TabsContent>
-            <TabsContent value="status">
-              <dl className="grid grid-cols-2 gap-3 text-sm">
-                {[
-                  { label: "Morning plans submitted", value: morningDone, tone: "text-success-foreground" },
-                  { label: "Morning plans pending", value: employees.length - morningDone, tone: "text-warning-foreground" },
-                  { label: "Evening reports submitted", value: eveningDone, tone: "text-success-foreground" },
-                  { label: "Evening reports pending", value: employees.length - eveningDone, tone: "text-warning-foreground" },
-                ].map((s) => (
-                  <div key={s.label} className="rounded-lg border border-border/70 p-3">
-                    <dt className="text-xs text-muted-foreground">{s.label}</dt>
-                    <dd className={cn("text-xl font-semibold tabular-nums", s.tone)}>{s.value}</dd>
-                  </div>
-                ))}
-              </dl>
-            </TabsContent>
-          </Tabs>
-        </Section>
+        <Suspense fallback={<DailyUpdatesFallback description={dailyUpdatesDescription} />}>
+          <DailyUpdatesSection employees={employees} reports={dailyReports} rows={trackingRows} description={dailyUpdatesDescription} morningDone={morningDone} eveningDone={eveningDone} />
+        </Suspense>
 
         <Section
           title="Employee performance"
@@ -880,6 +849,101 @@ function initials(name: string) {
 }
 
 /** Today's report status per employee, for one report type. */
+type DailyUpdatesProps = {
+  employees: { userId: string; name: string; team: string | null }[];
+  reports: ReportTimes[];
+  rows: Promise<TrackingRow[]>;
+  description: string;
+  morningDone: number;
+  eveningDone: number;
+};
+
+/**
+ * Super Admin "Daily updates" card. The only part of the dashboard that needs
+ * the daily_tracking rows (planned / added / done counts per person), so it
+ * awaits them on its own inside a Suspense boundary and the rest of the page
+ * renders without waiting. Same markup and numbers as before.
+ */
+async function DailyUpdatesSection({ employees, reports, rows, description, morningDone, eveningDone }: DailyUpdatesProps) {
+  const trackingRows = await rows;
+  const summaries = new Map(summarizeTracking(employees.map((e) => e.userId), trackingRows, reports).map((s) => [s.userId, s]));
+  const reportsBy = new Map(reports.map((r) => [r.userId, r]));
+  return (
+    <Section
+      title="Daily updates"
+      icon={ClipboardCheck}
+      description={description}
+      action={
+        <Link href="/reports" className={sectionLinkClass}>
+          View all →
+        </Link>
+      }
+    >
+      <Tabs defaultValue="morning">
+        <TabsList className="mb-3">
+          <TabsTrigger value="morning">Morning plans</TabsTrigger>
+          <TabsTrigger value="evening">Evening reports</TabsTrigger>
+          <TabsTrigger value="status">Status</TabsTrigger>
+        </TabsList>
+        <TabsContent value="morning">
+          <ReportTable
+            rows={employees.map((e) => ({ ...e, detail: `${summaries.get(e.userId)?.morning ?? 0} planned · ${summaries.get(e.userId)?.added ?? 0} added`, at: reportsBy.get(e.userId)?.morningSubmittedAt ?? null }))}
+            detailHead="Morning plan"
+          />
+        </TabsContent>
+        <TabsContent value="evening">
+          <ReportTable
+            rows={employees.map((e) => {
+              const r = reportsBy.get(e.userId);
+              const s = summaries.get(e.userId);
+              return { ...e, detail: `${s?.completed ?? 0} done · ${s?.inProgress ?? 0} in progress${r?.blockers ? " · blocker reported" : ""}`, at: r?.eveningSubmittedAt ?? null };
+            })}
+            detailHead="Evening report"
+          />
+        </TabsContent>
+        <TabsContent value="status">
+          <dl className="grid grid-cols-2 gap-3 text-sm">
+            {[
+              { label: "Morning plans submitted", value: morningDone, tone: "text-success-foreground" },
+              { label: "Morning plans pending", value: employees.length - morningDone, tone: "text-warning-foreground" },
+              { label: "Evening reports submitted", value: eveningDone, tone: "text-success-foreground" },
+              { label: "Evening reports pending", value: employees.length - eveningDone, tone: "text-warning-foreground" },
+            ].map((s) => (
+              <div key={s.label} className="rounded-lg border border-border/70 p-3">
+                <dt className="text-xs text-muted-foreground">{s.label}</dt>
+                <dd className={cn("text-xl font-semibold tabular-nums", s.tone)}>{s.value}</dd>
+              </div>
+            ))}
+          </dl>
+        </TabsContent>
+      </Tabs>
+    </Section>
+  );
+}
+
+/** Same card header while the daily_tracking rows load. */
+function DailyUpdatesFallback({ description }: { description: string }) {
+  return (
+    <Section
+      title="Daily updates"
+      icon={ClipboardCheck}
+      description={description}
+      action={
+        <Link href="/reports" className={sectionLinkClass}>
+          View all →
+        </Link>
+      }
+    >
+      <div className="space-y-2" aria-busy="true" aria-label="Loading daily updates">
+        <Skeleton className="h-8 w-56" />
+        <Skeleton className="h-10 w-full" />
+        <Skeleton className="h-10 w-full" />
+        <Skeleton className="h-10 w-full" />
+      </div>
+    </Section>
+  );
+}
+
 function ReportTable({ rows, detailHead }: { rows: { userId: string; name: string; team: string | null; detail: string; at: string | null }[]; detailHead: string }) {
   if (!rows.length) return <p className="text-sm text-muted-foreground">No active employees yet.</p>;
   return (

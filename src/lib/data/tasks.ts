@@ -474,18 +474,31 @@ export async function getTaskComments(taskId: string): Promise<Comment[]> {
   const supabase = await createClient();
   const { data, error } = await supabase
     .from("task_comments")
-    .select("id, comment, created_at, updated_at, user_id, author:profiles!task_comments_user_id_fkey(full_name, email)")
+    .select("id, comment, created_at, updated_at, user_id")
     .eq("task_id", taskId)
     .order("created_at");
   if (error) throw loadError("Failed to load comments", error);
-  return data.map((c) => ({
-    id: c.id,
-    comment: c.comment,
-    createdAt: c.created_at,
-    updatedAt: c.updated_at,
-    userId: c.user_id,
-    authorName: c.author?.full_name || c.author?.email || null,
-  }));
+  // Authors are read separately (not embedded): the embed depends on PostgREST's
+  // relationship cache, which failed with PGRST200 after the database move.
+  // RLS applies as before; a missing user_id or hidden profile gives no name.
+  const authorIds = [...new Set(data.map((c) => c.user_id).filter((id): id is string => id !== null))];
+  const authors = new Map<string, { full_name: string | null; email: string | null }>();
+  if (authorIds.length > 0) {
+    const { data: rows, error: authorError } = await supabase.from("profiles").select("id, full_name, email").in("id", authorIds);
+    if (authorError) throw loadError("Failed to load comments", authorError);
+    for (const p of rows) authors.set(p.id, { full_name: p.full_name, email: p.email });
+  }
+  return data.map((c) => {
+    const author = c.user_id ? authors.get(c.user_id) : undefined;
+    return {
+      id: c.id,
+      comment: c.comment,
+      createdAt: c.created_at,
+      updatedAt: c.updated_at,
+      userId: c.user_id,
+      authorName: author?.full_name || author?.email || null,
+    };
+  });
 }
 
 /** Possible parents for a task: tasks in the same project, excluding itself and its descendants. */

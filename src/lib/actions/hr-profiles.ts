@@ -1,6 +1,6 @@
 "use server";
 
-import { refresh } from "next/cache";
+import { refresh } from "@/lib/refresh-all";
 
 import { isIsoDate } from "@/lib/hr/leave";
 import { decryptPan, encryptPan, normalizeAadhaarLast4, normalizePan, panLast4 } from "@/lib/hr/pan";

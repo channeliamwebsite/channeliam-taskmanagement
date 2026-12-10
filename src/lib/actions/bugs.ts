@@ -1,6 +1,6 @@
 "use server";
 
-import { refresh } from "next/cache";
+import { refresh } from "@/lib/refresh-all";
 
 import { BUG_STATUSES, type BugStatus } from "@/lib/domain";
 

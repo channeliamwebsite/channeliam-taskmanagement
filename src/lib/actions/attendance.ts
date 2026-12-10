@@ -1,6 +1,6 @@
 "use server";
 
-import { refresh } from "next/cache";
+import { refresh } from "@/lib/refresh-all";
 
 import { dbError, fail, getActor, isUuid, ok, type ActionResult } from "./shared";
 

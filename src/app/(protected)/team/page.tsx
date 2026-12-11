@@ -7,7 +7,7 @@ import { UserAvatar } from "@/components/app/user-avatar";
 import { AddEmployeeButton, MemberActions } from "@/components/team/member-controls";
 import { ROLE_LABELS, ROLES, ROUTE_ROLES } from "@/lib/auth/roles";
 import { listActiveSuperAdmins } from "@/lib/data/employee-admin";
-import { getAccountStatuses } from "@/lib/data/employees";
+import { getAccountStatuses, type AccountStatus } from "@/lib/data/employees";
 import { listTasks } from "@/lib/data/tasks";
 import { departmentWorkspacesOf, getCompanyWideMembers, getMyWorkspaces, getWorkspaceMembers, workspaceToday } from "@/lib/data/workspace";
 import { TEAM_OPTIONS, displayName, isOverdue } from "@/lib/domain";
@@ -35,7 +35,7 @@ export default async function TeamPage({ searchParams }: PageProps<"/team">) {
   // company-wide (previously scoped to just the active workspace); Admin and
   // Individual are unchanged.
   const departmentWorkspaces = isSuperAdmin ? departmentWorkspacesOf(await getMyWorkspaces()) : [];
-  const [members, tasks, superAdmins] = await Promise.all([
+  const [members, tasks, superAdmins, accountStatus] = await Promise.all([
     isSuperAdmin
       ? getCompanyWideMembers()
       : getWorkspaceMembers(workspace.id).then((ms) => ms.map((m) => ({ ...m, workspaceId: workspace.id }))),
@@ -45,12 +45,13 @@ export default async function TeamPage({ searchParams }: PageProps<"/team">) {
       : listTasks({ workspaceId: workspace.id, openOnly: true }),
     // Reporting-manager options: only super admins add or edit employees here.
     isSuperAdmin ? listActiveSuperAdmins() : Promise.resolve([]),
+    // Super admin only: invitation / sign-in status from Supabase Auth (server-side
+    // lookup), started with the queries above instead of after them; only the
+    // listed members' entries are ever read. Workspace access is edited on /hr/employees/[id].
+    isSuperAdmin ? getAccountStatuses(null) : Promise.resolve(new Map<string, AccountStatus>()),
   ]);
   const me = session.user.id;
 
-  // Super admin only: invitation / sign-in status from Supabase Auth (server-side
-  // lookup). Workspace access is edited on /hr/employees/[id].
-  const accountStatus = isSuperAdmin ? await getAccountStatuses(members.map((m) => m.userId)) : new Map();
   const today = workspaceToday(workspace);
   const nameOf = new Map(members.map((m) => [m.userId, displayName({ full_name: m.fullName, email: m.email })]));
 

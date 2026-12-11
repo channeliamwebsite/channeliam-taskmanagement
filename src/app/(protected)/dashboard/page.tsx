@@ -1,36 +1,11 @@
-import {
-  AlertTriangle,
-  BarChart3,
-  CalendarDays,
-  CalendarOff,
-  CheckCircle2,
-  CheckSquare,
-  CircleDashed,
-  CircleDot,
-  ClipboardCheck,
-  FolderKanban,
-  ListTodo,
-  Sun,
-  UserCheck,
-  Users,
-} from "lucide-react";
+import { CheckSquare, Sun } from "lucide-react";
 import type { Metadata } from "next";
-import { Suspense, type ReactNode } from "react";
-
-import { Skeleton } from "@/components/ui/skeleton";
+import type { ReactNode } from "react";
 import Link from "next/link";
 
-import { PriorityBadge, ProgressBar, ProjectStatusBadge, StatusBadge } from "@/components/app/badges";
-import { PageHeader, Section, sectionLinkClass } from "@/components/app/page-header";
-import { Badge } from "@/components/ui/badge";
-import { Input } from "@/components/ui/input";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { cn } from "@/lib/utils";
-import {
-  CompactTaskList,
-  ProjectProgressList,
-  StatCard,
-} from "@/components/dashboard/widgets";
+import { PriorityBadge, ProgressBar, StatusBadge } from "@/components/app/badges";
+import { PageHeader, Section } from "@/components/app/page-header";
+import { CompactTaskList, ProjectProgressList } from "@/components/dashboard/widgets";
 import { ProjectFormButton } from "@/components/projects/project-form-dialog";
 import { ApproveTaskButton } from "@/components/tasks/approve-task-button";
 import { NewTaskButton } from "@/components/tasks/new-task-button";
@@ -39,20 +14,12 @@ import { buttonVariants } from "@/components/ui/button";
 import type { Session } from "@/lib/auth/dal";
 import { ROLE_LABELS } from "@/lib/auth/roles";
 import { listClients } from "@/lib/data/clients";
-import { loadDailyReportTimes, loadDailyTrackingRows } from "@/lib/data/daily-tracking-data";
-import { summarizeTracking, type ReportTimes, type TrackingRow } from "@/lib/daily-tracking";
 import { computeDailySubmissionStats, groupSubmissionsByAssignee } from "@/lib/daily-tasks";
 import { loadError } from "@/lib/data/errors";
 import { loadTeamToday } from "@/lib/data/team-today-data";
 import { listProjectOptions, listProjects, type ProjectSummary } from "@/lib/data/projects";
 import { listAssignedProjectIds, listTasks, toTaskRows, type TaskSummary } from "@/lib/data/tasks";
 import { listEmployeeOccurrences, listRecurringSchedules, listTodaysOccurrences, type RecurringSchedule } from "@/lib/data/recurring-schedules";
-import {
-  loadCompanyDepartmentTaskCounts,
-  loadCompanyEmployeeTaskCounts,
-  loadCompanyProjectTaskCounts,
-  loadCompanyTaskStatusCounts,
-} from "@/lib/data/super-admin-aggregates";
 import { DailySubmissionOverview } from "@/components/dashboard/daily-submission-overview";
 import { DailyTasksPanel } from "@/components/tasks/daily-tasks-panel";
 import { RecurringSchedulesList } from "@/components/tasks/recurring-schedules-list";
@@ -68,20 +35,12 @@ import {
   workspaceToday,
 } from "@/lib/data/workspace";
 import { BUSINESS_TIMEZONE, PRIORITY_RANK, addDaysISO, displayName, formatDate, formatDateTime, isOverdue, todayISO } from "@/lib/domain";
-import { buildRangeReport } from "@/lib/data/hr-month";
-import { listLeaveForReview } from "@/lib/data/hr";
-import { dashboardCounts, REPORT_LABELS, type DashboardCounts, type ReportStatus } from "@/lib/hr/report";
 import { isCompletedOn, isInTodaysWorkload } from "@/lib/scheduling";
-import {
-  departmentProgressFromCounts,
-  employeeCounts,
-  employeePerformanceFromCounts,
-  projectProgressFromCounts,
-  type DateRange,
-} from "@/lib/super-admin-overview";
+import type { DateRange } from "@/lib/super-admin-overview";
 import { createClient } from "@/lib/supabase/server";
 
 import { NoWorkspace, getPageContext } from "../_components/context";
+import { SuperAdminDashboard } from "./super-admin";
 
 export const metadata: Metadata = { title: "Dashboard" };
 
@@ -175,188 +134,96 @@ export default async function DashboardPage({ searchParams }: PageProps<"/dashbo
   const isAdmin = session.profile.role === "ADMIN";
   const isIndividual = session.profile.role === "INDIVIDUAL";
   const isOperationalManager = session.profile.role === "OPERATIONAL_MANAGER";
-  // Super Admin and Operational Manager: projects and members are
-  // company-wide, across every department (non-personal) workspace -- same
-  // getCompanyWideMembers()/departmentWorkspacesOf() pattern as the
-  // Employees, Team Today, Tasks, Clients and Projects pages. Tasks are
-  // scoped per role by their own helper below (Super Admin needs none at
-  // all now; Operational Manager, Admin and Individual each have their own
-  // bounded shape). Daily tracking stays Super Admin only -- it only feeds
-  // SuperAdminDashboard below, which Operational Manager does not render.
-  const isCompanyWideReader = isSuperAdmin || isOperationalManager;
-  const departmentWorkspaces = isCompanyWideReader ? departmentWorkspacesOf(await getMyWorkspaces()) : [];
-  const departmentWorkspaceIds = departmentWorkspaces.map((w) => w.id);
-  const workspaceNameById = new Map(departmentWorkspaces.map((w) => [w.id, w.name]));
-  // Individual and Operational Manager: IndividualDashboard's "My projects"
-  // needs every project the caller has ever had a task in (open or closed,
-  // any age) -- unlike individualTaskScope/operationalManagerTaskScope
-  // above, which are now both bounded to open + recently-completed, that
-  // genuinely needs full history, so it's served by a separate id/project_id
-  // only query (no joins) instead of widening either scope back out.
-  const needsProjectHistory = isIndividual || isOperationalManager;
-  // Step 2 (daily recurring tasks): Admin/Operational Manager need today's
-  // occurrences for the Daily Submission overview; all three roles that can
-  // ever see a recurring schedule (Admin, Operational Manager, and Super
-  // Admin read-only, 046) need the schedules list -- both joined into this
-  // same Promise.all, not a second sequential batch (same reasoning as the
-  // Super Admin merge above).
-  const isDailySubmissionReader = isAdmin || isOperationalManager;
-  // My Day's own helper, for the Daily Tasks panel's three disjoint ranges.
-  const needsOwnOccurrences = isIndividual || isOperationalManager;
-  // Super Admin's company-wide figures depend only on things already in hand
-  // above (departmentWorkspaceIds, workspace, searchParams) -- never on the
-  // main batch's results -- so both batches are started together in one
-  // Promise.all (Phase 3 performance work, finding #1) instead of the main
-  // batch finishing before this one even starts. searchParams/range/
-  // attendanceDay are resolved up front for the same reason: nothing below
-  // needs to wait for them either.
-  const params = await searchParams;
-  const range = parseRange(params.from, params.to);
-  // Workspace-local "today" (used by the task/deadline queries below) is
-  // distinct from attendanceDay (always India time, for attendance/leave --
-  // same rule as /hr) -- kept as two separate values, exactly as before.
-  const today = workspaceToday(workspace);
-  const attendanceDay = todayISO(new Date(), BUSINESS_TIMEZONE);
-  // Super Admin's daily_tracking rows (the slowest call on this page) start now
-  // but are NOT awaited here: only the "Daily updates" section needs them, and
-  // it streams them in behind its own Suspense boundary (DailyUpdatesSection),
-  // so the rest of the dashboard no longer waits for them. Same query as before.
-  const trackingRows: Promise<TrackingRow[]> | null = isSuperAdmin
-    ? Promise.all(departmentWorkspaces.map((w) => loadDailyTrackingRows(w.id))).then((results) => results.flat())
-    : null;
-  // Mark the rejection as handled until DailyUpdatesSection awaits it (an error
-  // still surfaces there, in that section's render).
-  trackingRows?.catch(() => {});
-  const [
-    [
-      tasks,
-      projects,
-      members,
-      team,
-      projectOptions,
-      myReport,
-      dailyReports,
-      canCreate,
-      clients,
-      assignedProjectIds,
-      dailyOccurrences,
-      recurringSchedules,
-      [previousOccurrences, todayOccurrences, upcomingOccurrences],
-    ],
-    superAdminBatch,
-  ] = await Promise.all([
-    Promise.all([
-      // Super Admin no longer needs any task rows fetched here at all: the
-      // four company_*_task_counts RPCs (migration 053) and a dedicated bounded
-      // query for Upcoming Deadlines, both below, replace this fetch entirely.
-      // Operational Manager, Admin and Individual all fetch a bounded shape now
-      // (open + recently-completed); only the workspace scope differs between
-      // them (see the three helpers above).
-      isSuperAdmin
-        ? Promise.resolve([])
-        : isOperationalManager
-          ? operationalManagerTaskScope(workspace.id, departmentWorkspaceIds, session.user.id)
-          : isAdmin
-            ? adminTaskScope(workspace.id, session.user.id)
-            : individualTaskScope(workspace.id, session.user.id),
-      isCompanyWideReader ? listProjects(workspace.id, { workspaceIds: departmentWorkspaceIds }) : listProjects(workspace.id),
-      isCompanyWideReader ? getCompanyWideMembers() : getWorkspaceMembers(workspace.id),
-      isAdmin ? loadTeamToday(session, workspace) : Promise.resolve(null),
-      // Options for the existing New task dialog (admins only).
-      isAdmin ? listProjectOptions(workspace.id) : Promise.resolve([]),
-      isIndividual ? myReportToday(workspace.id, session.user.id, workspaceToday(workspace)) : Promise.resolve(null),
-      // Automatic morning report vs. live tasks (migration 011), super admins only.
-      isSuperAdmin
-        ? Promise.all(departmentWorkspaces.map((w) => loadDailyReportTimes(w.id, workspaceToday(workspace)))).then((results) => {
-            // One daily_reports row per (user, workspace, date); an employee who
-            // belongs to more than one department workspace keeps the first
-            // workspace's report, consistent with getCompanyWideMembers()'s own
-            // "first workspace wins" rule, so a report is never attributed to a
-            // department other than the one that employee is actually shown under.
-            const seen = new Set<string>();
-            return results.flat().filter((r) => (seen.has(r.userId) ? false : (seen.add(r.userId), true)));
-          })
-        : Promise.resolve([] as ReportTimes[]),
-      // Add project on the admin dashboard: same rule as the Projects page; createProject and RLS enforce it again.
-      isAdmin ? canCreateProjects(workspace.id, session.user.id, session.profile.role) : Promise.resolve(false),
-      // RLS-scoped to the active workspace, so the picker lists only clients the admin can attach a project to.
-      isAdmin ? listClients(workspace.id) : Promise.resolve([]),
-      needsProjectHistory
-        ? listAssignedProjectIds(workspace.id, session.user.id, isOperationalManager ? { workspaceIds: departmentWorkspaceIds } : undefined)
-        : Promise.resolve(null),
-      isDailySubmissionReader
-        ? listTodaysOccurrences(workspace.id, isOperationalManager ? departmentWorkspaceIds : undefined, workspaceToday(workspace))
-        : Promise.resolve([]),
-      isDailySubmissionReader || isSuperAdmin
-        ? listRecurringSchedules(workspace.id, isCompanyWideReader ? departmentWorkspaceIds : undefined)
-        : Promise.resolve([]),
-      needsOwnOccurrences
-        ? Promise.all([
-            listEmployeeOccurrences(workspace.id, session.user.id, "previous", workspaceToday(workspace)),
-            listEmployeeOccurrences(workspace.id, session.user.id, "today", workspaceToday(workspace)),
-            listEmployeeOccurrences(workspace.id, session.user.id, "upcoming", workspaceToday(workspace)),
-          ])
-        : Promise.resolve([[], [], []]),
-    ]),
-    // Company-wide figures (super admins read every workspace, 025). Task
-    // status/employee/department/project figures below all come from the
-    // company_*_task_counts RPCs (migration 053), not from any task fetch.
-    // null for every other role -- never destructured outside the Super
-    // Admin branch below, so no placeholder shape is needed for them.
-    isSuperAdmin
-      ? Promise.all([
-          buildRangeReport(attendanceDay, attendanceDay),
-          // Same query as HR → Leave Applications (pending, this year).
-          listLeaveForReview("PENDING", Number(attendanceDay.slice(0, 4))),
-          // Company-wide, all-time (statusCounts never takes a range -- "All time" is the default date filter).
-          loadCompanyTaskStatusCounts(departmentWorkspaceIds, today),
-          loadCompanyEmployeeTaskCounts(departmentWorkspaceIds, today, workspace.timezone, range),
-          loadCompanyDepartmentTaskCounts(departmentWorkspaceIds, workspace.timezone, range),
-          loadCompanyProjectTaskCounts(departmentWorkspaceIds, today, workspace.timezone, range),
-          // Dedicated bounded query for Upcoming Deadlines: open, company-wide,
-          // due strictly after today through 7 days out -- independent of the
-          // performance date filter above (same rule as My Day/Individual).
-          listTasks({
-            workspaceId: workspace.id,
-            workspaceIds: departmentWorkspaceIds,
-            openOnly: true,
-            dueFrom: addDays(today, 1),
-            dueTo: addDays(today, 7),
-          }),
-        ])
-      : Promise.resolve(null),
-  ]);
-
   const name = session.profile.fullName?.split(" ")[0] || session.profile.email || "there";
-  const props = { session, workspace, tasks, projects, members, today: workspaceToday(workspace) };
 
+  // Super Admin: company-wide monitoring dashboard, streamed card by card
+  // (cleanup Phase 1) -- see ./super-admin.tsx. Same figures and queries as
+  // before; it no longer waits for the slowest of them before rendering.
   if (isSuperAdmin) {
-    const [attendanceReport, pendingLeave, taskStatusCounts, employeeCountsRows, departmentCountsRows, projectCountsRows, upcomingDeadlines] =
-      superAdminBatch!;
-    const attendance = dashboardCounts(attendanceReport.reports.filter((r) => r.employee.isActive).map((r) => r.days[0]));
-    // Today's attendance status per employee, for the Employee overview table --
-    // same report already fetched above for the company-wide counts, no new query.
-    const attendanceStatusByUser = new Map(attendanceReport.reports.map((r) => [r.employee.userId, r.days[0]?.status]));
+    const departmentWorkspaces = departmentWorkspacesOf(await getMyWorkspaces());
+    const params = await searchParams;
     return (
       <SuperAdminDashboard
-        {...props}
-        range={range}
-        attendance={attendance}
-        attendanceStatusByUser={attendanceStatusByUser}
-        name={name}
-        dailyReports={dailyReports}
-        trackingRows={trackingRows!}
-        pendingLeave={pendingLeave}
-        workspaceNameById={workspaceNameById}
-        taskStatusCounts={taskStatusCounts}
-        employeeCountsRows={employeeCountsRows}
-        departmentCountsRows={departmentCountsRows}
-        projectCountsRows={projectCountsRows}
-        upcomingDeadlines={upcomingDeadlines}
-        recurringSchedules={recurringSchedules}
+        ctx={{
+          workspace,
+          ids: departmentWorkspaces.map((w) => w.id).join(","),
+          workspaceNames: departmentWorkspaces.map((w) => [w.id, w.name]),
+          today: workspaceToday(workspace),
+          // Attendance/leave always use India time (same rule as /hr).
+          attendanceDay: todayISO(new Date(), BUSINESS_TIMEZONE),
+          name,
+          range: parseRange(params.from, params.to),
+        }}
       />
     );
   }
+
+  // Operational Manager: projects and members are company-wide, across every
+  // department (non-personal) workspace -- same getCompanyWideMembers()/
+  // departmentWorkspacesOf() pattern as the Employees, Team Today, Tasks,
+  // Clients and Projects pages. Tasks are scoped per role by their own helper
+  // above (Operational Manager, Admin and Individual each have their own
+  // bounded shape).
+  const departmentWorkspaces = isOperationalManager ? departmentWorkspacesOf(await getMyWorkspaces()) : [];
+  const departmentWorkspaceIds = departmentWorkspaces.map((w) => w.id);
+  // Individual and Operational Manager: IndividualDashboard's "My projects"
+  // needs every project the caller has ever had a task in (open or closed,
+  // any age), served by a separate id/project_id-only query.
+  const needsProjectHistory = isIndividual || isOperationalManager;
+  // Admin/Operational Manager need today's occurrences for the Daily
+  // Submission overview and the recurring schedules list.
+  const isDailySubmissionReader = isAdmin || isOperationalManager;
+  // My Day's own helper, for the Daily Tasks panel's three disjoint ranges.
+  const needsOwnOccurrences = isIndividual || isOperationalManager;
+  const today = workspaceToday(workspace);
+  const [
+    tasks,
+    projects,
+    members,
+    team,
+    projectOptions,
+    myReport,
+    canCreate,
+    clients,
+    assignedProjectIds,
+    dailyOccurrences,
+    recurringSchedules,
+    [previousOccurrences, todayOccurrences, upcomingOccurrences],
+  ] = await Promise.all([
+    isOperationalManager
+      ? operationalManagerTaskScope(workspace.id, departmentWorkspaceIds, session.user.id)
+      : isAdmin
+        ? adminTaskScope(workspace.id, session.user.id)
+        : individualTaskScope(workspace.id, session.user.id),
+    isOperationalManager ? listProjects(workspace.id, { workspaceIds: departmentWorkspaceIds }) : listProjects(workspace.id),
+    isOperationalManager ? getCompanyWideMembers() : getWorkspaceMembers(workspace.id),
+    isAdmin ? loadTeamToday(session, workspace) : Promise.resolve(null),
+    // Options for the existing New task dialog (admins only).
+    isAdmin ? listProjectOptions(workspace.id) : Promise.resolve([]),
+    isIndividual ? myReportToday(workspace.id, session.user.id, today) : Promise.resolve(null),
+    // Add project on the admin dashboard: same rule as the Projects page; createProject and RLS enforce it again.
+    isAdmin ? canCreateProjects(workspace.id, session.user.id, session.profile.role) : Promise.resolve(false),
+    // RLS-scoped to the active workspace, so the picker lists only clients the admin can attach a project to.
+    isAdmin ? listClients(workspace.id) : Promise.resolve([]),
+    needsProjectHistory
+      ? listAssignedProjectIds(workspace.id, session.user.id, isOperationalManager ? { workspaceIds: departmentWorkspaceIds } : undefined)
+      : Promise.resolve(null),
+    isDailySubmissionReader
+      ? listTodaysOccurrences(workspace.id, isOperationalManager ? departmentWorkspaceIds : undefined, today)
+      : Promise.resolve([]),
+    isDailySubmissionReader
+      ? listRecurringSchedules(workspace.id, isOperationalManager ? departmentWorkspaceIds : undefined)
+      : Promise.resolve([]),
+    needsOwnOccurrences
+      ? Promise.all([
+          listEmployeeOccurrences(workspace.id, session.user.id, "previous", today),
+          listEmployeeOccurrences(workspace.id, session.user.id, "today", today),
+          listEmployeeOccurrences(workspace.id, session.user.id, "upcoming", today),
+        ])
+      : Promise.resolve([[], [], []]),
+  ]);
+
+  const props = { session, workspace, tasks, projects, members, today };
 
   if (isAdmin && team) {
     return (
@@ -446,589 +313,6 @@ type Props = {
   members: Member[];
   today: string;
 };
-
-type SuperAdminProps = Props & {
-  range: DateRange | null;
-  attendance: DashboardCounts;
-  attendanceStatusByUser: Map<string, ReportStatus | undefined>;
-  name: string;
-  /** Today's daily_reports timestamps (fast), deduplicated across department workspaces. */
-  dailyReports: ReportTimes[];
-  /** daily_tracking rows, still loading: awaited only inside DailyUpdatesSection. */
-  trackingRows: Promise<TrackingRow[]>;
-  pendingLeave: Awaited<ReturnType<typeof listLeaveForReview>>;
-  workspaceNameById: Map<string, string>;
-  /** Company-wide task aggregates (migration 053's company_*_task_counts RPCs), replacing `tasks` for this branch. */
-  taskStatusCounts: Awaited<ReturnType<typeof loadCompanyTaskStatusCounts>>;
-  employeeCountsRows: Awaited<ReturnType<typeof loadCompanyEmployeeTaskCounts>>;
-  departmentCountsRows: Awaited<ReturnType<typeof loadCompanyDepartmentTaskCounts>>;
-  projectCountsRows: Awaited<ReturnType<typeof loadCompanyProjectTaskCounts>>;
-  /** Open, company-wide, due tomorrow through 7 days out -- a dedicated bounded query, not derived from `tasks`. */
-  upcomingDeadlines: TaskSummary[];
-  /** Step 2: view-only for Super Admin (monitoring-only, 046) -- no pause/resume/stop here. */
-  recurringSchedules: RecurringSchedule[];
-};
-
-
-/**
- * Super admin: monitoring-only company dashboard (layout of the approved
- * reference, 2026-11-06). Task status/employee/department/project figures
- * come from the company_*_task_counts RPCs (migration 053) merged with the
- * existing members/projects lists via the *FromCounts functions in
- * lib/super-admin-overview; Upcoming Deadlines comes from its own dedicated
- * bounded query. Everything else is the existing report / attendance / leave
- * data. No task-creation actions and no meetings here (meetings: Team Today).
- */
-function SuperAdminDashboard({
-  workspace,
-  projects,
-  members,
-  today,
-  name,
-  dailyReports,
-  trackingRows,
-  range,
-  attendance,
-  attendanceStatusByUser,
-  pendingLeave,
-  workspaceNameById,
-  taskStatusCounts,
-  employeeCountsRows,
-  departmentCountsRows,
-  projectCountsRows,
-  upcomingDeadlines,
-  recurringSchedules,
-}: SuperAdminProps) {
-  // Admins and Individuals who are active (super admins review; they do not report).
-  const employees = members
-    .filter((m) => m.role !== "SUPER_ADMIN" && m.isActive)
-    .map((m) => ({ userId: m.userId, name: displayName({ full_name: m.fullName, email: m.email }), team: m.team?.trim() || null }))
-    .sort((a, b) => a.name.localeCompare(b.name));
-  // Project -> owning department's name, for the Client & project progress
-  // table below (projectProgress's ProjectInput carries no workspace label).
-  const projectWorkspaceName = new Map(projects.map((p) => [p.id, workspaceNameById.get(p.workspaceId)]));
-  const reportsBy = new Map(dailyReports.map((r) => [r.userId, r]));
-  const morningDone = employees.filter((e) => reportsBy.get(e.userId)?.morningSubmittedAt).length;
-  const eveningDone = employees.filter((e) => reportsBy.get(e.userId)?.eveningSubmittedAt).length;
-  const dailyUpdatesDescription = `Today · ${morningDone}/${employees.length} morning plans · ${eveningDone}/${employees.length} evening reports`;
-
-  // Each piece of work counted once (parents through their subtasks, cancelled excluded).
-  const counts = taskStatusCounts;
-  const people = employeeCounts(members);
-  const completionPercent = counts.total ? Math.round((counts.completed / counts.total) * 100) : 0;
-  const performance = employeePerformanceFromCounts(employeeCountsRows, members).sort((a, b) => b.total - a.total);
-  const departments = departmentProgressFromCounts(departmentCountsRows, members);
-  // Same date rule as the performance figures (due / scheduled / completed in the range).
-  const projectStatus = new Map(projects.map((p) => [p.id, p.status]));
-  const projectRows = projectProgressFromCounts(projectCountsRows, projects);
-  const rangeLabel = range ? `${formatDate(range.from)} – ${formatDate(range.to)}` : "All time";
-  const presets = [
-    { label: "Last 15 days", from: addDays(today, -14), to: today },
-    { label: "Last 30 days", from: addDays(today, -29), to: today },
-  ];
-  const head = "text-left text-[11px] font-medium tracking-wide text-muted-foreground uppercase";
-  // Already open/company-wide/due-in-range from its own dedicated query above; just needs the display order.
-  const upcomingCompanyWide = [...upcomingDeadlines].sort(byDue);
-
-  return (
-    <>
-      <PageHeader
-        title={`${greeting(workspace.timezone)}, ${name}`}
-        description={`Here's what's happening across Channel I'm · ${formatDate(today)}`}
-      />
-
-      {/* 1. Summary of the selected workspace; each card opens the matching list. */}
-      <div className="mb-6 grid grid-cols-2 gap-3 md:grid-cols-4">
-        <StatCard label="Total employees" value={people.admins + people.individuals} icon={Users} tone="brand" hint={`${people.admins} Admin · ${people.individuals} Individual`} href="/team?active=active" />
-        <StatCard label="Present today" value={attendance.present} icon={UserCheck} tone="success" hint="Checked in today" href="/hr" />
-        <StatCard label="Total tasks" value={counts.total} icon={ListTodo} tone="info" hint="All departments" href="/tasks?scope=all" />
-        <StatCard label="Completed" value={counts.completed} icon={CheckCircle2} tone="success" hint={`${completionPercent}% completion`} href="/tasks?scope=all&status=COMPLETED" />
-        <StatCard label="Pending" value={counts.pending} icon={CircleDashed} tone="warning" hint="Not started" href="/tasks?scope=all&status=TODO" />
-        <StatCard label="In progress" value={counts.inProgress} icon={CircleDot} tone="violet" hint="Being worked on" href="/tasks?scope=all&status=IN_PROGRESS" />
-        <StatCard label="Overdue" value={counts.overdue} icon={AlertTriangle} tone={counts.overdue ? "danger" : "default"} hint={`${counts.blocked} blocked`} href="/tasks?scope=all&sort=due" />
-      </div>
-
-      {/* Date filter for the department, employee, total-work and client/project figures. */}
-      <div className="mb-6 flex flex-wrap items-center gap-2 rounded-xl border border-border/80 bg-card px-4 py-3 shadow-card">
-        <CalendarDays className="size-4 text-muted-foreground" aria-hidden="true" />
-        <span className="mr-1 text-sm font-medium">{rangeLabel}</span>
-        <Link href="/dashboard" className={cn(chip, !range && chipActive)}>
-          All time
-        </Link>
-        {presets.map((p) => (
-          <Link key={p.label} href={`/dashboard?from=${p.from}&to=${p.to}`} className={cn(chip, range?.from === p.from && range?.to === p.to && chipActive)}>
-            {p.label}
-          </Link>
-        ))}
-        <form action="/dashboard" className="flex flex-wrap items-center gap-2 sm:ml-auto">
-          <Input type="date" name="from" defaultValue={range?.from ?? ""} aria-label="From" className="h-8 w-[9.5rem] text-sm" />
-          <span className="text-xs text-muted-foreground">to</span>
-          <Input type="date" name="to" defaultValue={range?.to ?? ""} aria-label="To" className="h-8 w-[9.5rem] text-sm" />
-          <button type="submit" className={buttonVariants({ variant: "outline", size: "sm" })}>
-            Apply
-          </button>
-        </form>
-      </div>
-
-      {/* 2 · 3 · 7 */}
-      <div className="mb-6 grid gap-6 lg:grid-cols-2 xl:grid-cols-3">
-        <Section title="Department progress" icon={BarChart3} description={`All departments · ${rangeLabel}`}>
-          {departments.length ? (
-            <ul className="grid gap-3.5">
-              {departments.map((d, i) => (
-                <li key={d.department} className="grid grid-cols-[1fr_auto] items-center gap-x-3 gap-y-1.5 text-sm">
-                  <span className="flex min-w-0 items-center gap-2">
-                    <span className="size-2 shrink-0 rounded-full" style={{ background: `var(--chart-${(i % 5) + 1})` }} aria-hidden="true" />
-                    <span className="truncate font-medium">{d.department}</span>
-                  </span>
-                  <span className="text-xs tabular-nums text-muted-foreground">
-                    {d.completed} / {d.total}
-                  </span>
-                  <span className="col-span-2 flex items-center gap-2">
-                    <ProgressBar value={d.completionPercent} />
-                    <span className="w-9 shrink-0 text-right text-xs font-medium tabular-nums">{d.completionPercent}%</span>
-                  </span>
-                </li>
-              ))}
-            </ul>
-          ) : (
-            <p className="text-sm text-muted-foreground">No active employees yet.</p>
-          )}
-        </Section>
-
-        <Section
-          title="Team attendance"
-          icon={CalendarDays}
-          description="Today · all workspaces"
-          action={
-            <Link href="/hr" className={sectionLinkClass}>
-              View details →
-            </Link>
-          }
-        >
-          <AttendanceDonut attendance={attendance} />
-        </Section>
-
-        <Section
-          title={`Pending leave applications (${pendingLeave.length})`}
-          icon={CalendarOff}
-          className="lg:col-span-2 xl:col-span-1"
-          action={
-            <Link href="/hr/leave" className={sectionLinkClass}>
-              View all →
-            </Link>
-          }
-        >
-          {pendingLeave.length ? (
-            <ul className="-my-1 divide-y divide-border/70">
-              {pendingLeave.slice(0, 5).map((l) => {
-                // Whole days the application has waited, by workspace date.
-                const waiting = Math.max(0, Math.round((Date.parse(today) - Date.parse(l.createdAt.slice(0, 10))) / 86400000));
-                return (
-                  <li key={l.id} className="flex items-center gap-3 py-2.5 text-sm">
-                    <span className="flex size-8 shrink-0 items-center justify-center rounded-full bg-brand-soft text-[11px] font-semibold text-brand-soft-foreground">
-                      {initials(l.applicant.name)}
-                    </span>
-                    <span className="min-w-0 flex-1">
-                      <span className="block truncate font-medium">{l.applicant.name}</span>
-                      <span className="block truncate text-xs text-muted-foreground">
-                        {[l.applicant.department, `${formatDate(l.start)}${l.end !== l.start ? ` – ${formatDate(l.end)}` : ""}`].filter(Boolean).join(" · ")}
-                      </span>
-                    </span>
-                    <Badge variant={waiting >= 2 ? "danger" : "warning"} title="Waiting for a decision">
-                      {waiting === 0 ? "Today" : `${waiting} day${waiting === 1 ? "" : "s"}`}
-                    </Badge>
-                  </li>
-                );
-              })}
-            </ul>
-          ) : (
-            <p className="text-sm text-muted-foreground">No applications waiting for a decision.</p>
-          )}
-        </Section>
-      </div>
-
-      {/* 4 · 5 */}
-      <div className="mb-6 grid gap-6 xl:grid-cols-2">
-        <Suspense fallback={<DailyUpdatesFallback description={dailyUpdatesDescription} />}>
-          <DailyUpdatesSection employees={employees} reports={dailyReports} rows={trackingRows} description={dailyUpdatesDescription} morningDone={morningDone} eveningDone={eveningDone} />
-        </Suspense>
-
-        <Section
-          title="Employee performance"
-          icon={Users}
-          description={`All departments · ${rangeLabel}`}
-          action={
-            <Link href="/team" className={sectionLinkClass}>
-              View all →
-            </Link>
-          }
-        >
-          {performance.length ? (
-            <div className="-mx-4 overflow-x-auto sm:-mx-5">
-              <table className="w-full min-w-[32rem] text-sm">
-                <thead className={head}>
-                  <tr className="border-b border-border/70">
-                    <th className="px-4 py-2 font-medium sm:px-5">Employee</th>
-                    <th className="px-3 py-2 font-medium">Attendance</th>
-                    <th className="px-3 py-2 text-right font-medium">Total work</th>
-                    <th className="px-3 py-2 font-medium">Completion</th>
-                    <th className="px-4 py-2 font-medium sm:px-5">Daily update</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-border/70">
-                  {performance.slice(0, 8).map((p) => {
-                    const attendanceStatus = attendanceStatusByUser.get(p.userId);
-                    const report = reportsBy.get(p.userId);
-                    const updateLabel =
-                      report?.morningSubmittedAt && report?.eveningSubmittedAt
-                        ? "Both submitted"
-                        : report?.morningSubmittedAt
-                          ? "Morning only"
-                          : report?.eveningSubmittedAt
-                            ? "Evening only"
-                            : "Not submitted";
-                    return (
-                      <tr key={p.userId}>
-                        <td className="px-4 py-2.5 font-medium sm:px-5">
-                          <Link href={`/reports?employee=${p.userId}`} className="flex items-center gap-2 hover:underline">
-                            <span className="flex size-7 shrink-0 items-center justify-center rounded-full bg-brand-soft text-[10px] font-semibold text-brand-soft-foreground">{initials(p.name)}</span>
-                            <span className="truncate">{p.name}</span>
-                          </Link>
-                        </td>
-                        <td className="px-3 py-2.5 text-muted-foreground">{attendanceStatus ? REPORT_LABELS[attendanceStatus] : "—"}</td>
-                        <td className="px-3 py-2.5 text-right tabular-nums">{p.total}</td>
-                        <td className="px-3 py-2.5">
-                          <span className="flex items-center gap-2">
-                            <ProgressBar value={p.completionPercent} className="w-20 [&>div]:bg-success" />
-                            <span className="w-9 text-right text-xs font-medium tabular-nums">{p.completionPercent}%</span>
-                          </span>
-                        </td>
-                        <td className={cn("px-4 py-2.5 text-xs sm:px-5", updateLabel === "Not submitted" ? "font-medium text-warning-foreground" : "text-muted-foreground")}>
-                          {updateLabel}
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          ) : (
-            <p className="text-sm text-muted-foreground">No active employees yet.</p>
-          )}
-        </Section>
-      </div>
-
-      {/* 6 · 8 */}
-      <div className="grid gap-6 xl:grid-cols-2">
-        <Section
-          title="Client & project progress"
-          icon={FolderKanban}
-          description={`${projectRows.length} project${projectRows.length === 1 ? "" : "s"} · all departments · ${rangeLabel}`}
-          action={
-            <Link href="/projects" className={sectionLinkClass}>
-              View all →
-            </Link>
-          }
-        >
-          {projectRows.length ? (
-            <div className="-mx-4 overflow-x-auto sm:-mx-5">
-              <table className="w-full min-w-[30rem] text-sm">
-                <thead className={head}>
-                  <tr className="border-b border-border/70">
-                    <th className="px-4 py-2 font-medium sm:px-5">Client</th>
-                    <th className="px-3 py-2 font-medium">Project</th>
-                    <th className="px-3 py-2 font-medium">Department</th>
-                    <th className="px-3 py-2 font-medium">Progress</th>
-                    <th className="px-4 py-2 font-medium sm:px-5">Status</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-border/70">
-                  {projectRows.slice(0, 8).map((r) => {
-                    const pct = r.total ? Math.round((r.completed / r.total) * 100) : 0;
-                    return (
-                      <tr key={r.project.id}>
-                        <td className="px-4 py-2.5 text-muted-foreground sm:px-5">{r.project.clientName ?? "Internal"}</td>
-                        <td className="max-w-[12rem] truncate px-3 py-2.5 font-medium">
-                          <Link href={`/projects/${r.project.id}`} className="hover:underline">
-                            {r.project.name}
-                          </Link>
-                        </td>
-                        <td className="px-3 py-2.5 text-muted-foreground">{projectWorkspaceName.get(r.project.id) ?? "—"}</td>
-                        <td className="px-3 py-2.5">
-                          <span className="flex items-center gap-2">
-                            <ProgressBar value={pct} className="w-20" />
-                            <span className="w-14 text-right text-xs tabular-nums text-muted-foreground">
-                              {r.completed}/{r.total}
-                            </span>
-                          </span>
-                        </td>
-                        <td className="px-4 py-2.5 sm:px-5">
-                          {projectStatus.get(r.project.id) ? <ProjectStatusBadge status={projectStatus.get(r.project.id)!} /> : null}
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          ) : (
-            <p className="text-sm text-muted-foreground">No projects yet.</p>
-          )}
-        </Section>
-
-        <Section
-          title="Total work"
-          icon={ListTodo}
-          description={`Per employee · ${rangeLabel}`}
-          action={
-            <Link href="/tasks?scope=all" className={sectionLinkClass}>
-              View all →
-            </Link>
-          }
-        >
-          {performance.length ? (
-            <div className="-mx-4 overflow-x-auto sm:-mx-5">
-              <table className="w-full min-w-[28rem] text-sm">
-                <thead className={head}>
-                  <tr className="border-b border-border/70">
-                    <th className="px-4 py-2 font-medium sm:px-5">Employee</th>
-                    <th className="px-3 py-2 text-right font-medium">Tasks</th>
-                    <th className="px-3 py-2 text-right font-medium">Completed</th>
-                    <th className="px-3 py-2 text-right font-medium">In progress</th>
-                    <th className="px-4 py-2 text-right font-medium sm:px-5">Overdue</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-border/70">
-                  {performance.slice(0, 8).map((p) => (
-                    <tr key={p.userId}>
-                      <td className="max-w-[10rem] truncate px-4 py-2.5 font-medium sm:px-5">
-                        <Link href={`/reports?employee=${p.userId}`} className="hover:underline">
-                          {p.name}
-                        </Link>
-                      </td>
-                      <td className="px-3 py-2.5 text-right tabular-nums">{p.total}</td>
-                      <td className="px-3 py-2.5 text-right tabular-nums text-success-foreground">{p.completed}</td>
-                      <td className="px-3 py-2.5 text-right tabular-nums">{p.inProgress}</td>
-                      <td className={cn("px-4 py-2.5 text-right tabular-nums sm:px-5", p.overdue ? "font-semibold text-danger-foreground" : "text-muted-foreground")}>{p.overdue}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          ) : (
-            <p className="text-sm text-muted-foreground">No active employees yet.</p>
-          )}
-        </Section>
-      </div>
-
-      <Section title={`Upcoming deadlines (${upcomingCompanyWide.length})`} icon={CalendarDays} description="Next 7 days, company-wide" className="mt-6">
-        <CompactTaskList tasks={upcomingCompanyWide.slice(0, 8)} today={today} empty="Nothing due in the next 7 days." showAssignee />
-      </Section>
-
-      {/* Step 2: Super Admin is monitoring-only (046) -- view-only, no pause/resume/stop controls here. */}
-      <Section title="Recurring schedules" icon={ClipboardCheck} description="Company-wide, across every department workspace" className="mt-6">
-        <RecurringSchedulesList schedules={recurringSchedules} canManage={false} />
-      </Section>
-    </>
-  );
-}
-
-const chip = "rounded-full border border-border px-3 py-1 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground";
-const chipActive = "border-primary/30 bg-brand-soft text-brand-soft-foreground hover:bg-brand-soft";
-
-function initials(name: string) {
-  return (
-    name
-      .split(/\s+/)
-      .filter(Boolean)
-      .slice(0, 2)
-      .map((w) => w[0]!.toUpperCase())
-      .join("") || "?"
-  );
-}
-
-/** Today's report status per employee, for one report type. */
-type DailyUpdatesProps = {
-  employees: { userId: string; name: string; team: string | null }[];
-  reports: ReportTimes[];
-  rows: Promise<TrackingRow[]>;
-  description: string;
-  morningDone: number;
-  eveningDone: number;
-};
-
-/**
- * Super Admin "Daily updates" card. The only part of the dashboard that needs
- * the daily_tracking rows (planned / added / done counts per person), so it
- * awaits them on its own inside a Suspense boundary and the rest of the page
- * renders without waiting. Same markup and numbers as before.
- */
-async function DailyUpdatesSection({ employees, reports, rows, description, morningDone, eveningDone }: DailyUpdatesProps) {
-  const trackingRows = await rows;
-  const summaries = new Map(summarizeTracking(employees.map((e) => e.userId), trackingRows, reports).map((s) => [s.userId, s]));
-  const reportsBy = new Map(reports.map((r) => [r.userId, r]));
-  return (
-    <Section
-      title="Daily updates"
-      icon={ClipboardCheck}
-      description={description}
-      action={
-        <Link href="/reports" className={sectionLinkClass}>
-          View all →
-        </Link>
-      }
-    >
-      <Tabs defaultValue="morning">
-        <TabsList className="mb-3">
-          <TabsTrigger value="morning">Morning plans</TabsTrigger>
-          <TabsTrigger value="evening">Evening reports</TabsTrigger>
-          <TabsTrigger value="status">Status</TabsTrigger>
-        </TabsList>
-        <TabsContent value="morning">
-          <ReportTable
-            rows={employees.map((e) => ({ ...e, detail: `${summaries.get(e.userId)?.morning ?? 0} planned · ${summaries.get(e.userId)?.added ?? 0} added`, at: reportsBy.get(e.userId)?.morningSubmittedAt ?? null }))}
-            detailHead="Morning plan"
-          />
-        </TabsContent>
-        <TabsContent value="evening">
-          <ReportTable
-            rows={employees.map((e) => {
-              const r = reportsBy.get(e.userId);
-              const s = summaries.get(e.userId);
-              return { ...e, detail: `${s?.completed ?? 0} done · ${s?.inProgress ?? 0} in progress${r?.blockers ? " · blocker reported" : ""}`, at: r?.eveningSubmittedAt ?? null };
-            })}
-            detailHead="Evening report"
-          />
-        </TabsContent>
-        <TabsContent value="status">
-          <dl className="grid grid-cols-2 gap-3 text-sm">
-            {[
-              { label: "Morning plans submitted", value: morningDone, tone: "text-success-foreground" },
-              { label: "Morning plans pending", value: employees.length - morningDone, tone: "text-warning-foreground" },
-              { label: "Evening reports submitted", value: eveningDone, tone: "text-success-foreground" },
-              { label: "Evening reports pending", value: employees.length - eveningDone, tone: "text-warning-foreground" },
-            ].map((s) => (
-              <div key={s.label} className="rounded-lg border border-border/70 p-3">
-                <dt className="text-xs text-muted-foreground">{s.label}</dt>
-                <dd className={cn("text-xl font-semibold tabular-nums", s.tone)}>{s.value}</dd>
-              </div>
-            ))}
-          </dl>
-        </TabsContent>
-      </Tabs>
-    </Section>
-  );
-}
-
-/** Same card header while the daily_tracking rows load. */
-function DailyUpdatesFallback({ description }: { description: string }) {
-  return (
-    <Section
-      title="Daily updates"
-      icon={ClipboardCheck}
-      description={description}
-      action={
-        <Link href="/reports" className={sectionLinkClass}>
-          View all →
-        </Link>
-      }
-    >
-      <div className="space-y-2" aria-busy="true" aria-label="Loading daily updates">
-        <Skeleton className="h-8 w-56" />
-        <Skeleton className="h-10 w-full" />
-        <Skeleton className="h-10 w-full" />
-        <Skeleton className="h-10 w-full" />
-      </div>
-    </Section>
-  );
-}
-
-function ReportTable({ rows, detailHead }: { rows: { userId: string; name: string; team: string | null; detail: string; at: string | null }[]; detailHead: string }) {
-  if (!rows.length) return <p className="text-sm text-muted-foreground">No active employees yet.</p>;
-  return (
-    <div className="-mx-4 max-h-80 overflow-auto sm:-mx-5">
-      <table className="w-full min-w-[28rem] text-sm">
-        <thead className="sticky top-0 bg-card text-left text-[11px] font-medium tracking-wide text-muted-foreground uppercase">
-          <tr className="border-b border-border/70">
-            <th className="px-4 py-2 font-medium sm:px-5">Employee</th>
-            <th className="px-3 py-2 font-medium">{detailHead}</th>
-            <th className="px-4 py-2 text-right font-medium sm:px-5">Status</th>
-          </tr>
-        </thead>
-        <tbody className="divide-y divide-border/70">
-          {rows.map((r) => (
-            <tr key={r.userId}>
-              <td className="px-4 py-2.5 sm:px-5">
-                <Link href={`/reports?employee=${r.userId}`} className="block truncate font-medium hover:underline">
-                  {r.name}
-                </Link>
-                <span className="block truncate text-xs text-muted-foreground">{r.team ?? "No department"}</span>
-              </td>
-              <td className="px-3 py-2.5 text-xs text-muted-foreground">{r.detail}</td>
-              <td className="px-4 py-2.5 text-right sm:px-5">
-                <Badge variant={r.at ? "success" : "warning"}>{r.at ? "Submitted" : "Pending"}</Badge>
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
-  );
-}
-
-/** Present / on leave / absent (plus not checked in) as a ring, from the HR attendance counts. */
-function AttendanceDonut({ attendance }: { attendance: DashboardCounts }) {
-  const parts = [
-    { label: "Present", value: attendance.present, color: "var(--success)", hint: attendance.wfh ? `incl. ${attendance.wfh} WFH` : null },
-    { label: "On leave", value: attendance.onLeave, color: "var(--warning)", hint: null },
-    { label: "Absent", value: attendance.absent, color: "var(--danger)", hint: null },
-    { label: "Not checked in", value: attendance.notCheckedIn, color: "var(--neutral)", hint: null },
-  ];
-  const total = parts.reduce((s, p) => s + p.value, 0);
-  const r = 42;
-  const c = 2 * Math.PI * r;
-  let offset = 0;
-  return (
-    <div className="flex flex-col items-center gap-5 sm:flex-row lg:flex-col 2xl:flex-row">
-      <div className="relative size-36 shrink-0">
-        <svg viewBox="0 0 100 100" className="size-full -rotate-90" role="img" aria-label={`${attendance.present} of ${total} present`}>
-          <circle cx="50" cy="50" r={r} fill="none" stroke="var(--muted)" strokeWidth="11" />
-          {total
-            ? parts.map((p) => {
-                const len = (p.value / total) * c;
-                const el = <circle key={p.label} cx="50" cy="50" r={r} fill="none" stroke={p.color} strokeWidth="11" strokeDasharray={`${len} ${c - len}`} strokeDashoffset={-offset} />;
-                offset += len;
-                return el;
-              })
-            : null}
-        </svg>
-        <span className="absolute inset-0 flex flex-col items-center justify-center">
-          <span className="text-2xl font-semibold tabular-nums">{attendance.present}</span>
-          <span className="text-xs text-muted-foreground">Present</span>
-        </span>
-      </div>
-      <ul className="grid w-full gap-2 text-sm">
-        {parts.map((p) => (
-          <li key={p.label} className="flex items-center gap-2.5">
-            <span className="size-2.5 shrink-0 rounded-full" style={{ background: p.color }} aria-hidden="true" />
-            <span className="flex-1">
-              {p.label}
-              {p.hint ? <span className="ml-1 text-xs text-muted-foreground">({p.hint})</span> : null}
-            </span>
-            <span className="font-semibold tabular-nums">{p.value}</span>
-          </li>
-        ))}
-      </ul>
-    </div>
-  );
-}
-
-/** "Good morning" etc. in the workspace's own timezone. */
-function greeting(timeZone: string) {
-  const hour = Number(new Intl.DateTimeFormat("en-GB", { hour: "numeric", hourCycle: "h23", timeZone }).format(new Date()));
-  return hour < 12 ? "Good morning" : hour < 17 ? "Good afternoon" : "Good evening";
-}
 
 type AdminProps = Props & {
   name: string;

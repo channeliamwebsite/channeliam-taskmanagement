@@ -2084,6 +2084,10 @@ export type Database = {
         Returns: string
       }
       handover_work_item: { Args: { p_work_item: string }; Returns: number }
+      list_workflow_assignable_employees: {
+        Args: never
+        Returns: { department_id: string | null; full_name: string | null; id: string }[]
+      }
       mark_publication_published: {
         Args: { p_publication: string; p_published_at?: string; p_url?: string }
         Returns: undefined

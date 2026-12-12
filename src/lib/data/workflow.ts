@@ -93,6 +93,19 @@ export const listDepartments = cache(async (): Promise<Department[]> => {
   return (data ?? []) as Department[];
 });
 
+/**
+ * Every active employee (no Super Admins) for the workflow form: id, name and
+ * department only (066, restricted to Admins and Operational Managers in the
+ * database). Choosing someone from another department gives them access to
+ * that one project, never to the department workspace.
+ */
+export async function listWorkflowAssignableEmployees(): Promise<{ id: string; name: string; departmentId: string | null }[]> {
+  const supabase = await createClient();
+  const { data, error } = await supabase.rpc("list_workflow_assignable_employees");
+  if (error) throw new Error("Failed to load employees");
+  return (data ?? []).map((e) => ({ id: e.id, name: e.full_name?.trim() || "Unnamed employee", departmentId: e.department_id }));
+}
+
 const ITEM_SELECT = `
   id, title, description, status, priority, workflow_type, department_id, workspace_id, project_id, created_by,
   due_date, created_at, completed_at,

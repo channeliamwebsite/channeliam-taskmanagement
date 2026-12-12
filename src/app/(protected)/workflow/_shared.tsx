@@ -5,34 +5,27 @@ import type { DepartmentOption, MemberOption, ProjectOption } from "@/components
 import type { Session } from "@/lib/auth/dal";
 import { listProjects } from "@/lib/data/projects";
 import { listDepartments, type WorkItem } from "@/lib/data/workflow";
-import { departmentWorkspacesOf, getMyWorkspaces, getWorkspaceMembers } from "@/lib/data/workspace";
-import { displayName } from "@/lib/domain";
+import { departmentWorkspacesOf, getMyWorkspaces } from "@/lib/data/workspace";
+import { listWorkflowAssignableEmployees } from "@/lib/data/workflow";
 import { cn } from "@/lib/utils";
 import { DESTINATION_LABELS, PIPELINE_LABELS, STAGE_LABELS, type PipelineStage } from "@/lib/workflow";
 
 export const canCoordinate = (session: Session) => session.profile.role === "ADMIN" || session.profile.role === "OPERATIONAL_MANAGER";
 
-/** Options for the New item form: department workspaces the caller works in, their members and projects. */
+/**
+ * Options for the New item form: projects of the department workspaces the
+ * caller works in, and every active employee (066: an employee from another
+ * department is given access to the chosen project only, by the database,
+ * when they are made a coordinator, stage owner or publisher).
+ */
 export async function loadFormOptions(): Promise<{ members: MemberOption[]; projects: ProjectOption[]; departments: DepartmentOption[] }> {
-  const [workspaces, departments] = await Promise.all([getMyWorkspaces(), listDepartments()]);
+  const [workspaces, departments, employees] = await Promise.all([getMyWorkspaces(), listDepartments(), listWorkflowAssignableEmployees()]);
   const deptWs = departmentWorkspacesOf(workspaces);
-  const [perWs, projects] = await Promise.all([
-    Promise.all(deptWs.map(async (w) => ({ w, members: await getWorkspaceMembers(w.id) }))),
-    listProjects(deptWs[0]?.id ?? "", { workspaceIds: deptWs.map((w) => w.id) }),
-  ]);
-  const deptByName = new Map(departments.map((d) => [d.name, d.id]));
-  const members = new Map<string, MemberOption>();
-  for (const { w, members: list } of perWs) {
-    for (const m of list) {
-      if (!m.isActive) continue;
-      const cur = members.get(m.userId) ?? { userId: m.userId, name: displayName({ full_name: m.fullName, email: m.email }), workspaceIds: [], departmentId: m.team ? deptByName.get(m.team) ?? null : null };
-      cur.workspaceIds.push(w.id);
-      members.set(m.userId, cur);
-    }
-  }
+  const projects = await listProjects(deptWs[0]?.id ?? "", { workspaceIds: deptWs.map((w) => w.id) });
   const wsName = new Map(deptWs.map((w) => [w.id, w.name]));
+  const deptName = new Map(departments.map((d) => [d.id, d.name]));
   return {
-    members: [...members.values()].sort((a, b) => a.name.localeCompare(b.name)),
+    members: employees.map((e) => ({ userId: e.id, name: e.name, departmentId: e.departmentId, departmentName: e.departmentId ? deptName.get(e.departmentId) ?? null : null })),
     projects: projects
       .filter((p) => p.status !== "ARCHIVED" && p.status !== "COMPLETED")
       .map((p) => ({ id: p.id, name: p.name, clientName: p.clientName, workspaceId: p.workspaceId, workspaceName: wsName.get(p.workspaceId) ?? "" }))

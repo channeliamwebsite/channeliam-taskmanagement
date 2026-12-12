@@ -145,36 +145,12 @@ function toSummary(row: TaskSummaryRow, counts?: Map<string, { total: number; do
  */
 const SUBTASK_STATUS_EMBED = "subtasks:tasks!parent_task_id(status)";
 
-/** Counts from SUBTASK_STATUS_EMBED, matching subtaskCounts (cancelled subtasks are left out). */
+/** Direct-subtask counts from SUBTASK_STATUS_EMBED (cancelled subtasks are left out). */
 function embeddedSubtaskCounts(rows: (TaskSummaryRow & { subtasks?: { status: TaskStatus }[] | null })[]) {
   const counts = new Map<string, { total: number; done: number }>();
   for (const r of rows) {
     const live = (Array.isArray(r.subtasks) ? r.subtasks : []).filter((c) => c.status !== "CANCELLED");
     if (live.length) counts.set(r.id, { total: live.length, done: live.filter((c) => c.status === "COMPLETED").length });
-  }
-  return counts;
-}
-
-/** Direct-subtask completion counts for the given parents (RLS-scoped). */
-async function subtaskCounts(parentIds: string[]) {
-  const counts = new Map<string, { total: number; done: number }>();
-  if (parentIds.length === 0) return counts;
-  const supabase = await createClient();
-  const load = (ids: string[]) =>
-    fetchAllPages((after) => {
-      let q = supabase.from("tasks").select("id, parent_task_id, status").in("parent_task_id", ids).neq("status", "CANCELLED");
-      if (after) q = q.gt("id", after);
-      return q.order("id").limit(PAGE_LIMIT);
-    }, "Failed to load subtask progress");
-  // A few chunks at a time: large lists need many chunks, but not all at once.
-  const results: { parent_task_id: string | null; status: TaskStatus }[][] = [];
-  const chunks = chunk(parentIds);
-  for (let i = 0; i < chunks.length; i += 4) results.push(...(await Promise.all(chunks.slice(i, i + 4).map(load))));
-  for (const r of results.flat()) {
-    const c = counts.get(r.parent_task_id!) ?? { total: 0, done: 0 };
-    c.total += 1;
-    if (r.status === "COMPLETED") c.done += 1;
-    counts.set(r.parent_task_id!, c);
   }
   return counts;
 }
@@ -363,8 +339,6 @@ export type TaskDetail = TaskSummary & {
   actualHours: number;
   creatorName: string | null;
   workspaceId: string;
-  parent: { id: string; title: string } | null;
-  ancestors: { id: string; title: string }[];
   subtasks: TaskSummary[];
   permissions: { canManage: boolean; canEdit: boolean; canAssign: boolean; canUpdateStatus: boolean; canComplete: boolean; canDelete: boolean };
 };
@@ -373,25 +347,28 @@ export const getTask = cache(async (taskId: string, session: Session): Promise<T
   const supabase = await createClient();
 
   // The task and its direct subtasks only need the id: one round trip, not two.
+  // Subtask progress is embedded (SUBTASK_STATUS_EMBED: RLS-scoped, cancelled
+  // subtasks excluded, as on the list pages), so no second wave is needed.
   const [{ data, error }, { data: children, error: childError }] = await Promise.all([
     supabase
       .from("tasks")
       .select(
-        `${TASK_SUMMARY_SELECT}, description, estimated_hours, actual_hours, workspace_id,
+        `${TASK_SUMMARY_SELECT}, ${SUBTASK_STATUS_EMBED}, description, estimated_hours, actual_hours, workspace_id,
          creator:profiles!tasks_created_by_fkey(full_name, email),
          projectInfo:projects!tasks_project_id_fkey(owner_id, created_by)`,
       )
       .eq("id", taskId)
       .maybeSingle(),
-    supabase.from("tasks").select(TASK_SUMMARY_SELECT).eq("parent_task_id", taskId).order("created_at"),
+    supabase.from("tasks").select(`${TASK_SUMMARY_SELECT}, ${SUBTASK_STATUS_EMBED}`).eq("parent_task_id", taskId).order("created_at"),
   ]);
 
   if (error) throw loadError("Failed to load task", error);
   if (!data) return null;
   if (childError) throw loadError("Failed to load subtasks", childError);
-  const childRows = children as unknown as TaskSummaryRow[];
+  const childRows = children as unknown as (TaskSummaryRow & { subtasks?: { status: TaskStatus }[] | null })[];
 
   const row = data as unknown as TaskSummaryRow & {
+    subtasks?: { status: TaskStatus }[] | null;
     description: string | null;
     estimated_hours: number | null;
     actual_hours: number;
@@ -399,25 +376,7 @@ export const getTask = cache(async (taskId: string, session: Session): Promise<T
     creator: { full_name: string | null; email: string | null } | null;
     projectInfo: { owner_id: string | null; created_by: string | null } | null;
   };
-
-  // Ancestor chain (breadcrumb), fetched while the subtask counts load.
-  // Hidden ancestors simply end the chain.
-  const loadAncestors = async () => {
-    const chain: { id: string; title: string }[] = [];
-    let parentId = row.parent_task_id;
-    for (let depth = 0; parentId && depth < 20; depth++) {
-      const { data: parent } = await supabase
-        .from("tasks")
-        .select("id, title, parent_task_id")
-        .eq("id", parentId)
-        .maybeSingle();
-      if (!parent) break;
-      chain.unshift({ id: parent.id, title: parent.title });
-      parentId = parent.parent_task_id;
-    }
-    return chain;
-  };
-  const [ancestors, counts] = await Promise.all([loadAncestors(), subtaskCounts([row.id, ...childRows.map((c) => c.id)])]);
+  const counts = embeddedSubtaskCounts([row, ...childRows]);
 
   const summary = toSummary(row, counts);
   const userId = session.user.id;
@@ -444,8 +403,6 @@ export const getTask = cache(async (taskId: string, session: Session): Promise<T
     actualHours: row.actual_hours,
     creatorName: row.creator?.full_name || row.creator?.email || null,
     workspaceId: row.workspace_id,
-    parent: ancestors.at(-1) ?? null,
-    ancestors,
     subtasks: childRows.map((c) => toSummary(c, counts)),
     permissions: {
       canManage,
@@ -459,6 +416,24 @@ export const getTask = cache(async (taskId: string, session: Session): Promise<T
       canDelete: row.created_by === userId && canEdit,
     },
   };
+});
+
+/**
+ * Breadcrumb chain above a task, nearest parent last. Separate from getTask so
+ * the task page can load it alongside members and comments, and callers that
+ * only need permissions (workflow page, approveTask) skip it entirely. Hidden
+ * ancestors (RLS) simply end the chain.
+ */
+export const getTaskAncestors = cache(async (parentId: string | null): Promise<{ id: string; title: string }[]> => {
+  const supabase = await createClient();
+  const chain: { id: string; title: string }[] = [];
+  for (let depth = 0; parentId && depth < 20; depth++) {
+    const { data: parent } = await supabase.from("tasks").select("id, title, parent_task_id").eq("id", parentId).maybeSingle();
+    if (!parent) break;
+    chain.unshift({ id: parent.id, title: parent.title });
+    parentId = parent.parent_task_id;
+  }
+  return chain;
 });
 
 export type Comment = {

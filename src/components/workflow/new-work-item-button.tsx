@@ -2,7 +2,7 @@
 
 import { Loader2, Plus, Trash2 } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { useMemo, useState, useTransition, type FormEvent } from "react";
+import { useState, useTransition, type FormEvent } from "react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
@@ -27,7 +27,7 @@ import {
   type WorkflowType,
 } from "@/lib/workflow";
 
-export type MemberOption = { userId: string; name: string; workspaceIds: string[]; departmentId: string | null };
+export type MemberOption = { userId: string; name: string; departmentId: string | null; departmentName: string | null };
 export type ProjectOption = { id: string; name: string; clientName: string | null; workspaceId: string; workspaceName: string };
 export type DepartmentOption = { id: string; code: "NEWS" | "CREATIVE" | "DIGITAL"; name: string };
 
@@ -68,10 +68,9 @@ export function NewWorkItemButton({
   const [error, setError] = useState<string | null>(null);
   const [pending, start] = useTransition();
 
-  const project = projects.find((p) => p.id === projectId);
-  // Only people who can be assigned in the chosen project's workspace (the
-  // database checks again; cross-department people need project access).
-  const eligible = useMemo(() => (project ? members.filter((m) => m.workspaceIds.includes(project.workspaceId)) : members), [members, project]);
+  // Every active employee: someone from another department is given access to
+  // the chosen project only (066, in the database, which checks every rule again).
+  const eligible = members;
   const deptOf = (id: string) => members.find((m) => m.userId === id)?.departmentId ?? null;
 
   function reset(next: WorkflowType) {
@@ -117,7 +116,7 @@ export function NewWorkItemButton({
     <NativeSelect value={value} onChange={(e) => onChange(e.target.value)} aria-label={label} className="h-9">
       <option value="">{allowEmpty ? "Item coordinator (default)" : "Choose…"}</option>
       {eligible.map((m) => (
-        <option key={m.userId} value={m.userId}>{m.name}</option>
+        <option key={m.userId} value={m.userId}>{m.departmentName ? `${m.name} — ${m.departmentName}` : m.name}</option>
       ))}
     </NativeSelect>
   );

@@ -35,10 +35,19 @@ function ActionButton({ label, icon, run, success, variant = "outline" }: { labe
   );
 }
 
-/** Stage owner: start work / submit for approval (existing status action; RLS decides). */
+/** Stage owner: start, submit for review, or mark completed (existing status action; RLS + 067 guard decide). */
 export function StageOwnerActions({ stageId, status }: { stageId: string; status: string }) {
+  // 067: the owner may complete their own stage, directly or after submitting it for review.
+  const complete = <ActionButton label="Mark completed" icon={<CheckCircle2 aria-hidden="true" />} variant="default" success="Stage completed" run={() => updateTaskStatus(stageId, "COMPLETED")} />;
   if (status === "TODO" || status === "BLOCKED") return <ActionButton label="Start" icon={<Play aria-hidden="true" />} success="Started" run={() => updateTaskStatus(stageId, "IN_PROGRESS")} />;
-  if (status === "IN_PROGRESS") return <ActionButton label="Submit" icon={<Send aria-hidden="true" />} success="Submitted for approval" run={() => updateTaskStatus(stageId, "IN_REVIEW")} />;
+  if (status === "IN_PROGRESS")
+    return (
+      <span className="flex flex-wrap justify-end gap-1.5">
+        <ActionButton label="Submit for review" icon={<Send aria-hidden="true" />} success="Submitted for review" run={() => updateTaskStatus(stageId, "IN_REVIEW")} />
+        {complete}
+      </span>
+    );
+  if (status === "IN_REVIEW") return complete;
   return null;
 }
 

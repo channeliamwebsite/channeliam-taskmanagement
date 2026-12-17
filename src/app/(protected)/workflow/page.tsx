@@ -35,7 +35,7 @@ export default async function WorkflowPage({ searchParams }: PageProps<"/workflo
     const mine = await listMyStages(session.user.id);
     return (
       <>
-        <PageHeader title="My workflow" description="Your writing, creative and publishing stages across every client. Submit when done; a reviewer approves." />
+        <PageHeader title="My workflow" description="Your writing, creative and publishing stages across every client. Mark a stage completed when it is done, or submit it for review first." />
         {mine.length === 0 ? (
           <EmptyState icon={Workflow} title="No workflow stages" description="Stages assigned to you will appear here and in My Tasks." />
         ) : (

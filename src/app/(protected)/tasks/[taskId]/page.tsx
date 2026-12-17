@@ -11,7 +11,7 @@ import { AssigneesPanel, ProgressControl, TaskHeaderActions } from "@/components
 import { ScheduleInput } from "@/components/tasks/schedule-input";
 import { TaskList } from "@/components/tasks/task-list";
 import { TaskStatusSelect } from "@/components/tasks/task-status-select";
-import { getParentCandidates, getTask, getTaskComments, toTaskRows, assignedAtOf, priorityTargetInfo } from "@/lib/data/tasks";
+import { getParentCandidates, getTask, getTaskAncestors, getTaskComments, toTaskRows, assignedAtOf, priorityTargetInfo } from "@/lib/data/tasks";
 import { getWorkspaceMembers } from "@/lib/data/workspace";
 import { hasDerivedProgress, taskProgress } from "@/lib/progress";
 import { TASK_TYPE_LABELS, displayName, formatDate, formatDateTime, isOverdue, todayISO, PRIORITY_LABELS, formatTargetHours } from "@/lib/domain";
@@ -34,11 +34,14 @@ export default async function TaskPage({ params }: PageProps<"/tasks/[taskId]">)
   const task = await getTask(taskId, session);
   if (!task) notFound(); // missing or not visible under RLS
 
-  const [comments, members, parentCandidates] = await Promise.all([
+  // Everything else depends only on the task row: one parallel wave.
+  const [comments, members, parentCandidates, ancestors] = await Promise.all([
     commentsPromise,
     getWorkspaceMembers(task.workspaceId),
     task.permissions.canManage ? getParentCandidates(task.projectId, task.id) : Promise.resolve([]),
+    getTaskAncestors(task.parentTaskId),
   ]);
+  const parent = ancestors.at(-1) ?? null;
 
   const memberOptions = members.map((m) => ({
     userId: m.userId,
@@ -67,7 +70,7 @@ export default async function TaskPage({ params }: PageProps<"/tasks/[taskId]">)
           <Link href={`/projects/${task.projectId}`} className="hover:text-foreground hover:underline">
             {task.projectName ?? "Project"}
           </Link>
-          {task.ancestors.map((a) => (
+          {ancestors.map((a) => (
             <span key={a.id} className="flex items-center gap-1">
               <ChevronRight className="size-3" aria-hidden="true" />
               <Link href={`/tasks/${a.id}`} className="hover:text-foreground hover:underline">
@@ -97,7 +100,7 @@ export default async function TaskPage({ params }: PageProps<"/tasks/[taskId]">)
               canDelete={canDelete}
               members={memberOptions}
               parentCandidates={parentCandidates}
-              redirectTo={task.parent ? `/tasks/${task.parent.id}` : `/projects/${task.projectId}`}
+              redirectTo={parent ? `/tasks/${parent.id}` : `/projects/${task.projectId}`}
               editValues={{
                 title: task.title,
                 description: task.description ?? "",

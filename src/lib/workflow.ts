@@ -30,16 +30,16 @@ export const isDestination = (v: unknown): v is Destination => DESTINATIONS.incl
 
 /**
  * Whether the viewer may set a task to Completed directly (Mark complete, the
- * status menu, the board). Mirrors validate_task_workflow (063): a production
- * stage is completed -- approved -- only by an Admin or Operational Manager who
- * manages the item, never by an Individual (its owner submits it for review
- * instead); a publishing stage completes through "Mark published". Ordinary
- * tasks and subtasks are unchanged. The database stays authoritative.
+ * status menu, the board). Mirrors validate_task_workflow (067): a production
+ * stage is completed by its own assignee (owner), or by an Admin or Operational
+ * Manager who manages the item; never by a Super Admin or anyone else. A
+ * publishing stage completes through "Mark published". Ordinary tasks and
+ * subtasks are unchanged. The database stays authoritative.
  */
-export function canCompleteDirectly(stageKind: StageKind | null, role: string, managesItem: boolean): boolean {
+export function canCompleteDirectly(stageKind: StageKind | null, role: string, managesItem: boolean, ownsStage = false): boolean {
   if (!stageKind) return true;
-  if (stageKind === "PUBLISHING") return false;
-  return (role === "ADMIN" || role === "OPERATIONAL_MANAGER") && managesItem;
+  if (stageKind === "PUBLISHING" || role === "SUPER_ADMIN") return false;
+  return ownsStage || ((role === "ADMIN" || role === "OPERATIONAL_MANAGER") && managesItem);
 }
 
 /** Default stages offered when creating an item (editable in the form). */

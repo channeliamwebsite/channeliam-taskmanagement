@@ -452,8 +452,8 @@ export const getTask = cache(async (taskId: string, session: Session): Promise<T
       canEdit,
       canAssign,
       canUpdateStatus: canEdit || isAssignee,
-      // Workflow stages: only an approver completes a production stage (063).
-      canComplete: (canEdit || isAssignee) && canCompleteDirectly(summary.stageKind, role, canAssign || canEdit),
+      // Workflow stages: the stage's owner or an approver completes a production stage (067).
+      canComplete: (canEdit || isAssignee) && canCompleteDirectly(summary.stageKind, role, canAssign || canEdit, isAssignee),
       // Mirrors the "tasks: creators can delete their own tasks" policy (045):
       // creator-only, AND-ed with manage rights. No Super Admin branch.
       canDelete: row.created_by === userId && canEdit,
@@ -539,8 +539,8 @@ export function toTaskRows(tasks: TaskSummary[], session: Session, today = today
       // Mirrors canEditOrDeleteOwnTaskAs (045): Operational Manager only for
       // tasks it personally created.
       (role === "OPERATIONAL_MANAGER" && t.createdBy === userId);
-    // Workflow stages (063): best-effort hint -- an Operational Manager, or an
-    // Admin on the stage, may approve; Individuals never (the database decides).
+    // Workflow stages (067): best-effort hint -- the stage's owner, an Operational
+    // Manager, or an Admin on the stage may complete it (the database decides).
     const approver =
       role === "OPERATIONAL_MANAGER" ||
       (role === "ADMIN" && (isAssignee || t.createdBy === userId || t.assignees.some((a) => a.assignedBy === userId)));
@@ -562,7 +562,7 @@ export function toTaskRows(tasks: TaskSummary[], session: Session, today = today
       assignees: t.assignees.map((a) => ({ userId: a.userId, name: a.fullName || a.email || "Unknown user" })),
       flags: taskFlags(t, today),
       canUpdateStatus,
-      canComplete: canUpdateStatus && canCompleteDirectly(t.stageKind, role, approver),
+      canComplete: canUpdateStatus && canCompleteDirectly(t.stageKind, role, approver, isAssignee),
       // Mirrors the "tasks: creators can delete their own tasks" RLS policy
       // (045): creator-only, and only Admin/Operational Manager ever have
       // delete rights at all (same as getTask's own canDelete, which also

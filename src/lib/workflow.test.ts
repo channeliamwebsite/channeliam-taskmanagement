@@ -128,16 +128,19 @@ test("known News and Creative timelines: request-to-publishing, phases, waiting,
   assert.equal(formatDuration(cre.totalMs), "9h 30m");
 });
 
-test("canCompleteDirectly: Individuals never complete a workflow stage; ordinary tasks unchanged", () => {
+test("canCompleteDirectly: a stage's owner or a managing Admin/OM completes it; ordinary tasks unchanged (067)", () => {
   for (const role of ["INDIVIDUAL", "ADMIN", "OPERATIONAL_MANAGER", "SUPER_ADMIN"]) {
     assert.equal(canCompleteDirectly(null, role, false), true, `${role}: ordinary task`);
-    assert.equal(canCompleteDirectly("PUBLISHING", role, true), false, `${role}: publishing completes via Mark published`);
+    assert.equal(canCompleteDirectly("PUBLISHING", role, true, true), false, `${role}: publishing completes via Mark published`);
   }
   for (const kind of ["WRITING", "CREATIVE", "REVIEW", "OTHER"] as const) {
-    assert.equal(canCompleteDirectly(kind, "INDIVIDUAL", true), false, `Individual cannot approve ${kind}`);
-    assert.equal(canCompleteDirectly(kind, "SUPER_ADMIN", true), false, `Super Admin is read-only (${kind})`);
-    assert.equal(canCompleteDirectly(kind, "ADMIN", true), true, `managing Admin approves ${kind}`);
-    assert.equal(canCompleteDirectly(kind, "ADMIN", false), false, `non-managing Admin does not approve ${kind}`);
-    assert.equal(canCompleteDirectly(kind, "OPERATIONAL_MANAGER", true), true, `Operational Manager approves ${kind}`);
+    assert.equal(canCompleteDirectly(kind, "INDIVIDUAL", false, true), true, `owner completes own ${kind}`);
+    assert.equal(canCompleteDirectly(kind, "INDIVIDUAL", true, false), false, `Individual cannot complete someone else's ${kind}`);
+    assert.equal(canCompleteDirectly(kind, "INDIVIDUAL", false), false, `ownership defaults to false (${kind})`);
+    assert.equal(canCompleteDirectly(kind, "SUPER_ADMIN", true, true), false, `Super Admin is read-only (${kind})`);
+    assert.equal(canCompleteDirectly(kind, "ADMIN", true), true, `managing Admin completes ${kind}`);
+    assert.equal(canCompleteDirectly(kind, "ADMIN", false), false, `non-managing, non-owner Admin does not complete ${kind}`);
+    assert.equal(canCompleteDirectly(kind, "ADMIN", false, true), true, `Admin owning the stage completes ${kind}`);
+    assert.equal(canCompleteDirectly(kind, "OPERATIONAL_MANAGER", true), true, `Operational Manager completes ${kind}`);
   }
 });

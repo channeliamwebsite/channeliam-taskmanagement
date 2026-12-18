@@ -6,6 +6,7 @@ import { EmptyState, PageHeader, Section } from "@/components/app/page-header";
 import { StatusBadge } from "@/components/app/badges";
 import { StatCard } from "@/components/dashboard/widgets";
 import { NewWorkItemButton } from "@/components/workflow/new-work-item-button";
+import { PlatformIcon } from "@/components/workflow/platform-icon";
 import { MarkPublishedButton, StageOwnerActions } from "@/components/workflow/workflow-actions";
 import { listMyStages, listWorkItems } from "@/lib/data/workflow";
 import { formatDate } from "@/lib/domain";
@@ -53,6 +54,7 @@ export default async function WorkflowPage({ searchParams }: PageProps<"/workflo
                     <span className="font-medium hover:underline">{s.title}</span>
                   </Link>
                   <span className="flex items-center gap-2">
+                    {s.publication ? <PlatformIcon destination={s.publication.destination} className="size-5" /> : null}
                     <StatusBadge status={s.status} />
                     {s.publication && !s.publication.publishedAt && s.status !== "COMPLETED" ? (
                       <MarkPublishedButton publicationId={s.publication.id} destination={DESTINATION_LABELS[s.publication.destination]} />

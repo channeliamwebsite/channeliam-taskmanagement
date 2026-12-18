@@ -194,6 +194,7 @@ export type Database = {
       }
       attendance_location_checks: {
         Row: {
+          enforced: boolean
           accuracy_m: number | null
           created_at: string
           distance_m: number | null
@@ -203,6 +204,7 @@ export type Database = {
           office_location_id: string | null
           outcome: string
           radius_m: number | null
+          reason: string | null
           session_id: string | null
           user_id: string
           work_mode: Database["public"]["Enums"]["hr_work_mode"] | null
@@ -210,6 +212,7 @@ export type Database = {
         }
         ComputedFields: never
         Insert: {
+          enforced?: boolean
           accuracy_m?: number | null
           created_at?: string
           distance_m?: number | null
@@ -219,12 +222,14 @@ export type Database = {
           office_location_id?: string | null
           outcome: string
           radius_m?: number | null
+          reason?: string | null
           session_id?: string | null
           user_id: string
           work_mode?: Database["public"]["Enums"]["hr_work_mode"] | null
           workspace_id?: string | null
         }
         Update: {
+          enforced?: boolean
           accuracy_m?: number | null
           created_at?: string
           distance_m?: number | null
@@ -234,6 +239,7 @@ export type Database = {
           office_location_id?: string | null
           outcome?: string
           radius_m?: number | null
+          reason?: string | null
           session_id?: string | null
           user_id?: string
           work_mode?: Database["public"]["Enums"]["hr_work_mode"] | null
@@ -810,6 +816,43 @@ export type Database = {
           {
             foreignKeyName: "hr_geofence_policy_updated_by_fkey"
             columns: ["updated_by"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      hr_hybrid_remote_days: {
+        Row: {
+          created_at: string
+          created_by: string | null
+          user_id: string
+          weekday: number
+        }
+        ComputedFields: never
+        Insert: {
+          created_at?: string
+          created_by?: string | null
+          user_id: string
+          weekday: number
+        }
+        Update: {
+          created_at?: string
+          created_by?: string | null
+          user_id?: string
+          weekday?: number
+        }
+        Relationships: [
+          {
+            foreignKeyName: "hr_hybrid_remote_days_created_by_fkey"
+            columns: ["created_by"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "hr_hybrid_remote_days_user_id_fkey"
+            columns: ["user_id"]
             isOneToOne: false
             referencedRelation: "profiles"
             referencedColumns: ["id"]
@@ -2456,6 +2499,12 @@ export type Database = {
       hr_log_pan_reveal: { Args: { p_reason: string; p_user_id: string }; Returns: undefined }
       hr_record_leave: { Args: { p_end: string; p_reason: string; p_start: string; p_type: Database["public"]["Enums"]["hr_leave_type"]; p_user_id: string }; Returns: string }
       hr_set_employee_code: { Args: { p_employee_code: string; p_user_id: string }; Returns: undefined }
+      hr_set_hybrid_remote_days: { Args: { p_user_id: string; p_weekdays: number[] }; Returns: undefined }
+      attendance_check_in_requirement: { Args: { p_workspace_id: string }; Returns: Json }
+      attendance_check_in_with_location: {
+        Args: { p_accuracy_m: number | null; p_latitude: number | null; p_location_error: string | null; p_longitude: number | null; p_workspace_id: string }
+        Returns: Json
+      }
       hr_cancel_company_wfh_day: { Args: { p_id: string }; Returns: undefined }
       hr_save_company_wfh_day: { Args: { p_date: string; p_description?: string; p_id?: string; p_name: string }; Returns: string }
       hr_save_office_location: { Args: { p_id?: string; p_latitude: number; p_longitude: number; p_name: string; p_radius_m?: number }; Returns: string }

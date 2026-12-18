@@ -14,7 +14,8 @@ import { getHrProfile } from "@/lib/data/hr-people";
 import { getClCredits, listLeaveForUser } from "@/lib/data/hr";
 import { ClCreditsTable } from "@/components/hr/cl-credits";
 import { WorkArrangementForm } from "@/components/hr/work-arrangement-form";
-import { listWorkArrangements } from "@/lib/data/geofence";
+import { listHybridRemoteDays, listWorkArrangements } from "@/lib/data/geofence";
+import { getWorkPolicy } from "@/lib/data/attendance";
 import { AccountPanel, EmploymentForm } from "@/components/team/member-controls";
 import { getEmployeeAdmin } from "@/lib/data/employee-admin";
 
@@ -32,13 +33,15 @@ export default async function EmployeeDetailPage({ params, searchParams }: PageP
   const month = parseReportMonth(sp.month);
   const year = Number(month.slice(0, 4));
 
-  const [profile, report, leave, credits, admin, arrangements] = await Promise.all([
+  const [profile, report, leave, credits, admin, arrangements, remoteDays, policy] = await Promise.all([
     getHrProfile(userId),
     buildMonthReport(month, { userId }),
     listLeaveForUser(userId, `${year}-01-01`, `${year}-12-31`),
     getClCredits(userId),
     getEmployeeAdmin(userId),
     listWorkArrangements(userId),
+    listHybridRemoteDays(userId),
+    getWorkPolicy(),
   ]);
   if (!profile || !admin) notFound();
   const isSelf = userId === session.user.id;
@@ -68,7 +71,13 @@ export default async function EmployeeDetailPage({ params, searchParams }: PageP
             {admin.member.role === "SUPER_ADMIN" ? (
               <p className="text-sm text-muted-foreground">Super admins oversee attendance and do not check in, so they have no work arrangement.</p>
             ) : (
-              <WorkArrangementForm userId={userId} history={arrangements} today={todayISO(new Date(), BUSINESS_TIMEZONE)} />
+              <WorkArrangementForm
+                userId={userId}
+                history={arrangements}
+                today={todayISO(new Date(), BUSINESS_TIMEZONE)}
+                remoteDays={remoteDays}
+                weeklyOffDays={policy.weeklyOffDays}
+              />
             )}
           </Section>
           <Section title="Employee ID">

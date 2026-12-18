@@ -1,6 +1,6 @@
 "use client";
 
-import { AlertTriangle, Coffee, Loader2, LogIn, LogOut, Play } from "lucide-react";
+import { AlertTriangle, Coffee, Loader2, LogIn, LogOut, MapPin, Play } from "lucide-react";
 import { useEffect, useState, useTransition } from "react";
 import { toast } from "sonner";
 
@@ -16,6 +16,7 @@ import {
   type AttendanceSession,
   type WorkPolicy,
 } from "@/lib/attendance";
+import { checkInMessage, geoErrorCode, type CheckInLocation, type CheckInRequirement } from "@/lib/hr/geofence";
 import { cn } from "@/lib/utils";
 
 /**
@@ -34,6 +35,7 @@ export function CheckInCard({
   openSession,
   openWorkspaceName,
   policy,
+  requirement,
 }: {
   workspaceId: string;
   workspaceName: string;
@@ -47,6 +49,8 @@ export function CheckInCard({
   openSession: AttendanceSession | null;
   openWorkspaceName: string | null;
   policy: WorkPolicy;
+  /** What today's check-in needs (071); the server decides again at check-in. */
+  requirement: Extract<CheckInRequirement, { canCheckIn: true }>;
 }) {
   const [pending, startTransition] = useTransition();
   const [confirm, setConfirm] = useState<"stale" | "checkout" | null>(null);
@@ -74,6 +78,33 @@ export function CheckInCard({
       setConfirm(null);
     });
   }
+
+  /** One reading, only now and only when needed; nothing is tracked. */
+  function readLocation(): Promise<CheckInLocation> {
+    return new Promise((resolve) => {
+      if (typeof navigator === "undefined" || !("geolocation" in navigator)) {
+        resolve({ error: "UNSUPPORTED" });
+        return;
+      }
+      navigator.geolocation.getCurrentPosition(
+        (pos) => resolve({ latitude: pos.coords.latitude, longitude: pos.coords.longitude, accuracyM: pos.coords.accuracy }),
+        (err) => resolve({ error: geoErrorCode(err.code) }),
+        { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 },
+      );
+    });
+  }
+
+  function doCheckIn() {
+    startTransition(async () => {
+      const location = requirement.locationRequired ? await readLocation() : undefined;
+      const result = await checkIn(workspaceId, location);
+      if (!result.ok) toast.error(result.error);
+      else if (result.data.status === "PASSED" || result.data.status === "BYPASSED_REMOTE" || result.data.status === "BYPASSED_WFH") toast.success(checkInMessage(result.data));
+      else toast.warning(checkInMessage(result.data));
+    });
+  }
+
+  const locationHint = requirement.locationRequired ? "Your location is read once, when you check in." : "No location needed today.";
 
   const status = stale
     ? { label: "Missing check-out", tone: "text-amber-700 dark:text-amber-300" }
@@ -133,7 +164,7 @@ export function CheckInCard({
                 Done for today
               </Button>
             ) : (
-              <Button size="lg" disabled={pending} onClick={() => run(() => checkIn(workspaceId), "Checked in.")}>
+              <Button size="lg" disabled={pending} onClick={doCheckIn}>
                 {pending ? spinner : <LogIn aria-hidden="true" />}
                 Check in
               </Button>
@@ -146,6 +177,12 @@ export function CheckInCard({
                 ? "One check-in per day. See you tomorrow."
                 : `Workspace: ${workspaceName}`}
           </p>
+          {!openSession && !checkedOutToday ? (
+            <p className="flex items-center gap-1 text-xs text-muted-foreground sm:justify-end">
+              <MapPin className="size-3" aria-hidden="true" />
+              {locationHint}
+            </p>
+          ) : null}
         </div>
       </div>
 

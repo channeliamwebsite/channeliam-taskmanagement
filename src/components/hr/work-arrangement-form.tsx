@@ -8,21 +8,37 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { NativeSelect } from "@/components/ui/native-select";
-import { setWorkArrangement } from "@/lib/actions/geofence";
+import { setHybridRemoteDays, setWorkArrangement } from "@/lib/actions/geofence";
 import { formatDay } from "@/lib/attendance";
-import { WORK_MODE_HELP, WORK_MODE_LABELS, WORK_MODES, workModeOn, type WorkArrangement, type WorkMode } from "@/lib/hr/geofence";
+import { WEEKDAY_LABELS, WORK_MODE_HELP, WORK_MODE_LABELS, WORK_MODES, workModeOn, type WorkArrangement, type WorkMode } from "@/lib/hr/geofence";
 
 /**
  * Super admin: an employee's work arrangement (Office / Remote / Hybrid) from
  * an effective date. Earlier arrangements are kept as history; saving the same
  * date again replaces that entry. Employees can see theirs but never change it.
  */
-export function WorkArrangementForm({ userId, history, today }: { userId: string; history: WorkArrangement[]; today: string }) {
+export function WorkArrangementForm({
+  userId,
+  history,
+  today,
+  remoteDays,
+  weeklyOffDays,
+}: {
+  userId: string;
+  history: WorkArrangement[];
+  today: string;
+  /** HYBRID remote weekdays (0 = Sunday); every other weekday is an office day (071). */
+  remoteDays: number[];
+  weeklyOffDays: number[];
+}) {
   const [pending, startTransition] = useTransition();
   const current = workModeOn(history, today);
   const upcoming = history.filter((a) => a.effectiveFrom > today).sort((a, b) => a.effectiveFrom.localeCompare(b.effectiveFrom));
   const [mode, setMode] = useState<WorkMode>(current);
   const [effectiveFrom, setEffectiveFrom] = useState(today);
+  const [remote, setRemote] = useState<number[]>(remoteDays);
+  const showSchedule = current === "HYBRID" || mode === "HYBRID" || upcoming.some((a) => a.mode === "HYBRID");
+  const scheduleChanged = remote.join(",") !== remoteDays.join(",");
 
   return (
     <div className="grid gap-4">
@@ -69,6 +85,47 @@ export function WorkArrangementForm({ userId, history, today }: { userId: string
           Save
         </Button>
       </form>
+
+      {showSchedule ? (
+        <fieldset className="grid gap-2 border-t pt-3">
+          <legend className="text-sm font-medium">Hybrid remote days</legend>
+          <p className="text-xs text-muted-foreground">
+            Ticked weekdays need no office location. Every other working day is an office day.
+          </p>
+          <div className="flex flex-wrap gap-x-4 gap-y-2">
+            {WEEKDAY_LABELS.map((label, day) =>
+              weeklyOffDays.includes(day) ? null : (
+                <label key={day} className="flex items-center gap-1.5 text-sm">
+                  <input
+                    type="checkbox"
+                    className="size-4 accent-primary"
+                    checked={remote.includes(day)}
+                    onChange={(e) => setRemote((r) => (e.target.checked ? [...r, day].sort((a, b) => a - b) : r.filter((d) => d !== day)))}
+                  />
+                  {label.slice(0, 3)}
+                </label>
+              ),
+            )}
+          </div>
+          <div>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={pending || !scheduleChanged}
+              onClick={() =>
+                startTransition(async () => {
+                  const r = await setHybridRemoteDays(userId, remote);
+                  if (r.ok) toast.success(remote.length ? `Remote days: ${remote.map((d) => WEEKDAY_LABELS[d]!.slice(0, 3)).join(", ")}.` : "Every working day is an office day.");
+                  else toast.error(r.error);
+                })
+              }
+            >
+              Save remote days
+            </Button>
+          </div>
+        </fieldset>
+      ) : null}
 
       {history.length > 0 ? (
         <details className="text-sm">

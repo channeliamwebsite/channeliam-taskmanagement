@@ -1,7 +1,7 @@
 import "server-only";
 
 import { createClient } from "@/lib/supabase/server";
-import type { CompanyWfhDay, GeofencePolicy, OfficeLocation, WorkArrangement } from "@/lib/hr/geofence";
+import { isWorkMode, type CheckInRequirement, type CompanyWfhDay, type GeofencePolicy, type OfficeLocation, type WorkArrangement } from "@/lib/hr/geofence";
 
 import { loadError } from "./errors";
 
@@ -61,4 +61,34 @@ export async function listCompanyWfhDays(from: string, to: string, includeCancel
   const { data, error } = await query;
   if (error) throw loadError("company work-from-home days", error);
   return (data ?? []).map((d) => ({ id: d.id, name: d.name, date: d.wfh_date, description: d.description, isActive: d.is_active }));
+}
+
+/** A HYBRID employee's remote weekdays (0 = Sunday), sorted. */
+export async function listHybridRemoteDays(userId: string): Promise<number[]> {
+  const supabase = await createClient();
+  const { data, error } = await supabase.from("hr_hybrid_remote_days").select("weekday").eq("user_id", userId).order("weekday");
+  if (error) throw loadError("hybrid schedule", error);
+  return (data ?? []).map((d) => d.weekday);
+}
+
+/**
+ * What the check-in screen should ask for today (071): whether a location is
+ * needed and why not. The check-in itself decides again on the server.
+ */
+export async function getCheckInRequirement(workspaceId: string): Promise<CheckInRequirement> {
+  const supabase = await createClient();
+  const { data, error } = await supabase.rpc("attendance_check_in_requirement", { p_workspace_id: workspaceId });
+  if (error) throw loadError("check-in requirement", error);
+  const r = (data && typeof data === "object" ? data : {}) as Record<string, unknown>;
+  if (r.can_check_in !== true) return { canCheckIn: false, reason: "SUPER_ADMIN" };
+  return {
+    canCheckIn: true,
+    workMode: isWorkMode(r.work_mode) ? r.work_mode : "OFFICE",
+    // Ask for a location unless the server clearly said it is not needed.
+    locationRequired: r.location_required !== false,
+    bypass: typeof r.bypass === "string" ? r.bypass : null,
+    enforced: r.enforced === true,
+    accuracyMaxM: typeof r.accuracy_max_m === "number" ? r.accuracy_max_m : 50,
+    officeConfigured: r.office_configured === true,
+  };
 }

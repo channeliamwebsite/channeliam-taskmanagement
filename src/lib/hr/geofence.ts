@@ -78,3 +78,93 @@ export function workModeOn(history: readonly WorkArrangement[], date: string): W
   for (const a of history) if (a.effectiveFrom <= date && (!best || a.effectiveFrom > best.effectiveFrom)) best = a;
   return best?.mode ?? "OFFICE";
 }
+
+// ---------------------------------------------------------------------------
+// Check-in with location (071). The database decides; these only shape input
+// and wording. Enforcement is off in phase 3, so no outcome refuses yet.
+// ---------------------------------------------------------------------------
+
+export const WEEKDAY_LABELS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"] as const;
+
+/** Remote weekdays for a HYBRID schedule: unique whole numbers 0 (Sunday) to 6, sorted. */
+export function validateRemoteWeekdays(raw: unknown): Result<number[]> {
+  if (!Array.isArray(raw)) return { ok: false, error: "Choose weekdays from Sunday to Saturday." };
+  if (!raw.every((d) => Number.isInteger(d) && d >= 0 && d <= 6)) return { ok: false, error: "Choose weekdays from Sunday to Saturday." };
+  return { ok: true, value: [...new Set(raw as number[])].sort((a, b) => a - b) };
+}
+
+export type GeoErrorCode = "PERMISSION_DENIED" | "POSITION_UNAVAILABLE" | "TIMEOUT" | "UNSUPPORTED";
+export type CheckInLocation = { latitude: number; longitude: number; accuracyM: number } | { error: GeoErrorCode };
+
+/** GeolocationPositionError.code (1, 2, 3) to the code the database records. */
+export function geoErrorCode(code: number | undefined): GeoErrorCode {
+  return code === 1 ? "PERMISSION_DENIED" : code === 3 ? "TIMEOUT" : code === 2 ? "POSITION_UNAVAILABLE" : "UNSUPPORTED";
+}
+
+/** Checks the shape of a location before it is sent (the database validates again). */
+export function parseCheckInLocation(raw: unknown): CheckInLocation | null {
+  if (raw === null || raw === undefined) return null;
+  if (typeof raw !== "object") return { error: "UNSUPPORTED" };
+  const r = raw as Record<string, unknown>;
+  if (typeof r.error === "string") {
+    return { error: (["PERMISSION_DENIED", "POSITION_UNAVAILABLE", "TIMEOUT", "UNSUPPORTED"] as const).find((c) => c === r.error) ?? "UNSUPPORTED" };
+  }
+  const { latitude, longitude, accuracyM } = r;
+  if (typeof latitude !== "number" || typeof longitude !== "number" || typeof accuracyM !== "number") return { error: "UNSUPPORTED" };
+  if (![latitude, longitude, accuracyM].every(Number.isFinite)) return { error: "UNSUPPORTED" };
+  return { latitude, longitude, accuracyM };
+}
+
+export type LocationStatus = "PASSED" | "FAILED" | "PERMISSION_DENIED" | "ACCURACY_REJECTED" | "BYPASSED_WFH" | "BYPASSED_REMOTE";
+export type CheckInRequirement =
+  | { canCheckIn: false; reason: "SUPER_ADMIN" }
+  | { canCheckIn: true; workMode: WorkMode; locationRequired: boolean; bypass: string | null; enforced: boolean; accuracyMaxM: number; officeConfigured: boolean };
+export type CheckInResult =
+  | { ok: true; status: LocationStatus | null; reason: string | null; distanceM: number | null; radiusM: number | null; enforced: boolean }
+  | { ok: false; code: string; message: string };
+
+/** The database's jsonb answer to a typed result. */
+export function parseCheckInResult(raw: unknown): CheckInResult {
+  const r = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+  const num = (v: unknown) => (typeof v === "number" ? v : typeof v === "string" && v !== "" && Number.isFinite(Number(v)) ? Number(v) : null);
+  if (r.ok !== true) {
+    return { ok: false, code: typeof r.code === "string" ? r.code : "UNKNOWN", message: typeof r.message === "string" ? r.message : "Could not check in. Please try again." };
+  }
+  return {
+    ok: true,
+    status: typeof r.location_status === "string" ? (r.location_status as LocationStatus) : null,
+    reason: typeof r.reason === "string" ? r.reason : null,
+    distanceM: num(r.distance_m),
+    radiusM: num(r.radius_m),
+    enforced: r.enforced === true,
+  };
+}
+
+const REASON_TEXT: Record<string, string> = {
+  INSIDE_RADIUS: "at the office",
+  OUTSIDE_RADIUS: "outside the office radius",
+  NO_OFFICE_CONFIGURED: "no office location is set up yet",
+  NO_LOCATION: "no location was shared",
+  INVALID_LOCATION: "the location could not be read",
+  PERMISSION_DENIED: "location permission was denied",
+  POSITION_UNAVAILABLE: "the position was unavailable",
+  TIMEOUT: "getting the position timed out",
+  UNSUPPORTED: "this browser cannot share its location",
+  ACCURACY_TOO_LOW: "the GPS reading was not accurate enough",
+  REMOTE_ARRANGEMENT: "remote work arrangement",
+  HYBRID_REMOTE_DAY: "a scheduled remote day",
+  APPROVED_WFH: "approved work from home",
+  COMPANY_WFH: "company-wide work-from-home day",
+};
+
+/** One line for the toast after a successful check-in. */
+export function checkInMessage(r: Extract<CheckInResult, { ok: true }>): string {
+  const why = r.reason ? (REASON_TEXT[r.reason] ?? r.reason) : null;
+  if (!r.status || !why) return "Checked in.";
+  if (r.status === "PASSED") return `Checked in ${why}${r.distanceM !== null ? ` (${Math.round(r.distanceM)} m away)` : ""}.`;
+  if (r.status === "BYPASSED_REMOTE" || r.status === "BYPASSED_WFH") return `Checked in: ${why}, no location needed.`;
+  const distance = r.reason === "OUTSIDE_RADIUS" && r.distanceM !== null ? ` (${Math.round(r.distanceM)} m from the office)` : "";
+  return r.enforced
+    ? `Checked in, but ${why}${distance}.`
+    : `Checked in. Location check: ${why}${distance}. Not enforced yet.`;
+}

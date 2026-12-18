@@ -37,7 +37,7 @@ set local role authenticated;
 set local request.jwt.claims to '{"sub":"a7000000-0000-4000-8000-000000000003","role":"authenticated"}';
 insert into public.task_comments (task_id, user_id, comment) values ('c7000000-0000-4000-8000-000000000001', 'a7000000-0000-4000-8000-000000000003', 'progress');
 select public.submit_morning_plan('b7000000-0000-4000-8000-000000000001', 'EMP plan');
-select public.attendance_check_in('b7000000-0000-4000-8000-000000000001');
+select public.attendance_check_in_with_location('b7000000-0000-4000-8000-000000000001', null, null, null, null);
 select public.attendance_check_out();
 select is((select count(*)::int from public.tasks where id = 'c7000000-0000-4000-8000-000000000001'), 1, 'an active employee sees their assigned task');
 reset role;
@@ -89,7 +89,7 @@ select is((select count(*)::int from public.task_assignees where user_id = 'a700
 select is((select count(*)::int from public.task_comments where user_id = 'a7000000-0000-4000-8000-000000000003'), 1, 'their comment is kept');
 select is((select count(*)::int from public.daily_reports where user_id = 'a7000000-0000-4000-8000-000000000003'), 1, 'their report is kept');
 select is((select count(*)::int from public.attendance_sessions where user_id = 'a7000000-0000-4000-8000-000000000003'), 1, 'their attendance is kept');
-select is((select count(*)::int from public.attendance_audit_log where target_user_id = 'a7000000-0000-4000-8000-000000000003'), 2, 'the attendance audit trail is kept');
+select is((select count(*)::int from public.attendance_audit_log where target_user_id = 'a7000000-0000-4000-8000-000000000003'), 3, 'the attendance audit trail is kept (check-in, its location outcome since 071, check-out)');
 select is((select count(*)::int from public.workspace_members where user_id = 'a7000000-0000-4000-8000-000000000003'), 1, 'the membership is kept');
 select ok((select count(*) > 0 from public.activity_logs where user_id = 'a7000000-0000-4000-8000-000000000003' or target_user_id = 'a7000000-0000-4000-8000-000000000003'),
   'the activity history is kept');
@@ -108,7 +108,7 @@ select is((select count(*)::int from public.bug_reports), 0, 'nor their bug repo
 select is((select count(*)::int from public.time_entries), 0, 'nor their time entries (032)');
 select is((select count(*)::int from public.workspace_members), 0, 'no memberships');
 select is((select count(*)::int from public.profiles), 1, 'only their own profile, so sign-in can say the account is deactivated');
-select throws_ok($$ select public.attendance_check_in('b7000000-0000-4000-8000-000000000001') $$, '42501', null, 'cannot check in');
+select throws_ok($$ select public.attendance_check_in_with_location('b7000000-0000-4000-8000-000000000001', null, null, null, null) $$, '42501', null, 'cannot check in');
 select throws_ok($$ insert into public.task_comments (task_id, user_id, comment) values ('c7000000-0000-4000-8000-000000000001', 'a7000000-0000-4000-8000-000000000003', 'after') $$,
   null, null, 'cannot comment');
 update public.tasks set status = 'COMPLETED' where id = 'c7000000-0000-4000-8000-000000000001';

@@ -1,7 +1,7 @@
 import "server-only";
 
 import { createClient } from "@/lib/supabase/server";
-import { isWorkMode, type CheckInRequirement, type CompanyWfhDay, type GeofencePolicy, type OfficeLocation, type WorkArrangement } from "@/lib/hr/geofence";
+import { isWorkMode, type CheckInRequirement, type CompanyWfhDay, type EnforcementChange, type GeofencePolicy, type OfficeLocation, type WorkArrangement } from "@/lib/hr/geofence";
 
 import { loadError } from "./errors";
 
@@ -9,16 +9,56 @@ import { loadError } from "./errors";
 // and company WFH days are readable by every active employee; offices by
 // super admins only; arrangements by the employee concerned and super admins.
 
+/** Display names for profile ids (super admins read every profile; others get what RLS allows). */
+async function profileNames(ids: (string | null)[]): Promise<Map<string, string>> {
+  const unique = [...new Set(ids.filter((id): id is string => typeof id === "string"))];
+  if (unique.length === 0) return new Map();
+  const supabase = await createClient();
+  const { data, error } = await supabase.from("profiles").select("id, full_name, email").in("id", unique);
+  if (error) throw loadError("profile names", error);
+  return new Map((data ?? []).map((p) => [p.id, p.full_name?.trim() || p.email || "Unknown"]));
+}
+
 /** The company geofence policy (one row); the 069 defaults if it cannot be read. */
 export async function getGeofencePolicy(): Promise<GeofencePolicy> {
   const supabase = await createClient();
-  const { data, error } = await supabase.from("hr_geofence_policy").select("enforcement_enabled, gps_accuracy_max_m, location_retention_days").maybeSingle();
+  const { data, error } = await supabase
+    .from("hr_geofence_policy")
+    .select("enforcement_enabled, gps_accuracy_max_m, location_retention_days, enforcement_changed_at, enforcement_changed_by, enforcement_reason")
+    .maybeSingle();
   if (error) throw loadError("geofence policy", error);
+  const names = await profileNames([data?.enforcement_changed_by ?? null]);
   return {
     enforcementEnabled: data?.enforcement_enabled ?? false,
     gpsAccuracyMaxM: data?.gps_accuracy_max_m ?? 50,
     retentionDays: data?.location_retention_days ?? 90,
+    enforcementChangedAt: data?.enforcement_changed_at ?? null,
+    enforcementChangedBy: data?.enforcement_changed_by ? (names.get(data.enforcement_changed_by) ?? "Unknown") : null,
+    enforcementReason: data?.enforcement_reason ?? null,
   };
+}
+
+/** The most recent enforcement changes, newest first (super admins only; empty for others). */
+export async function listEnforcementChanges(limit = 20): Promise<EnforcementChange[]> {
+  const supabase = await createClient();
+  const { data, error } = await supabase
+    .from("hr_geofence_enforcement_changes")
+    .select("id, enabled, reason, changed_at, changed_by, office_name, radius_m, accuracy_max_m")
+    .order("changed_at", { ascending: false })
+    .order("id", { ascending: false })
+    .limit(limit);
+  if (error) throw loadError("geofence enforcement history", error);
+  const names = await profileNames((data ?? []).map((c) => c.changed_by));
+  return (data ?? []).map((c) => ({
+    id: c.id,
+    enabled: c.enabled,
+    reason: c.reason,
+    changedAt: c.changed_at,
+    changedBy: c.changed_by ? (names.get(c.changed_by) ?? "Unknown") : null,
+    officeName: c.office_name,
+    radiusM: c.radius_m,
+    accuracyMaxM: c.accuracy_max_m,
+  }));
 }
 
 /** Every office, active first, then the most recently changed. */

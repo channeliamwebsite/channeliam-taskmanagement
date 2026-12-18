@@ -152,10 +152,15 @@ $f$;
   select string_agg(outcome || ':' || coalesce(reason, '-'), ',' order by created_at, id) as outcomes,
          count(*) filter (where latitude is not null) as with_coords,
          count(*) filter (where latitude is not null and outcome <> 'LOCATION_CHECK_PASSED') as refused_with_coords,
-         count(*) filter (where enforced) as enforced_rows
+         count(*) filter (where enforced) as enforced_rows,
+         count(*) as attempts,
+         count(*) filter (where outcome = 'LOCATION_CHECK_PASSED') as passed,
+         count(*) filter (where session_id is null) as unlinked
   from public.attendance_location_checks where user_id = :'emp_id'::uuid and created_at = now() \gset
   select pg_temp.rec('Every attempt logged; coordinates only for the passed one',
-    :with_coords = 1 and :refused_with_coords = 0 and :enforced_rows = 0 and :'outcomes' like 'LOCATION_CHECK_PASSED:INSIDE_RADIUS,%', :'outcomes');
+    :attempts = 11 and :passed = 1 and :with_coords = 1 and :refused_with_coords = 0 and :enforced_rows = 0,
+    format('attempts %s, passed %s, with coordinates %s, refused with coordinates %s, enforced %s, without session %s: %s',
+           :attempts, :passed, :with_coords, :refused_with_coords, :enforced_rows, :unlinked, :'outcomes'));
   select pg_temp.rec('Audit entries hold no coordinates, enforcement still off and locked',
     not exists (select 1 from public.attendance_audit_log where created_at = now() and details ?| array['latitude', 'longitude'])
     and (select not enforcement_enabled from public.hr_geofence_policy)

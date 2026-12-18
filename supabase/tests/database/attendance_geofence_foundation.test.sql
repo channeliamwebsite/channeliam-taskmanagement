@@ -24,10 +24,10 @@ on conflict do nothing;
 -- ---------------------------------------------------------------------------
 -- Policy: 50 m accuracy, 90 days, enforcement locked off
 -- ---------------------------------------------------------------------------
-select is((select format('%s|%s|%s', enforcement_enabled, gps_accuracy_max_m, location_retention_days) from public.hr_geofence_policy),
+select is((select format('%s|%s|%s', enforcement_enabled::text, gps_accuracy_max_m, location_retention_days) from public.hr_geofence_policy),
   'false|50|90', 'policy defaults: enforcement off, 50 m accuracy, 90-day retention');
-select throws_ok($$ update public.hr_geofence_policy set enforcement_enabled = true $$, '23514', null,
-  'enforcement cannot be switched on in phase 1, even by the database owner');
+select throws_ok($$ update public.hr_geofence_policy set enforcement_enabled = true $$, '42501', null,
+  'enforcement cannot be switched directly, even by the database owner (072: only hr_set_geofence_enforcement)');
 
 -- Audit list keeps earlier actions and accepts the new ones.
 select lives_ok($$ select private.log_attendance(null, 'LEAVE_RECORDED', 'test', null, null) $$, 'LEAVE_RECORDED is still a valid audit action');
@@ -57,8 +57,8 @@ select throws_ok($$ select private.log_location_check('d9000000-0000-4000-8000-0
 select throws_ok($$ select private.purge_expired_attendance_locations() $$, '42501', null, 'nor run the retention purge');
 
 -- Existing check-in is unchanged: one argument, no GPS needed.
-select lives_ok($$ select public.attendance_check_in('d9100000-0000-4000-8000-000000000001') $$, 'the existing check-in still works without GPS');
-select ok((select check_in_latitude is null and check_in_location_status is null from public.attendance_sessions), 'and leaves the GPS columns empty');
+select lives_ok($$ select public.attendance_check_in_with_location('d9100000-0000-4000-8000-000000000001', null, null, null, null) $$, 'the existing check-in still works without GPS');
+select ok((select check_in_latitude is null and check_in_longitude is null from public.attendance_sessions), 'and stores no coordinates (since 071 the outcome is recorded: no location)');
 
 -- ---------------------------------------------------------------------------
 -- Super admin: office and arrangements
@@ -108,8 +108,8 @@ begin
   return 'refused';
 end $$;
 select is(pg_temp.refused_check_in(), 'refused', 'a refused check-in returns its refusal');
-select is((select count(*)::int from public.attendance_location_checks where outcome = 'LOCATION_CHECK_FAILED'), 1, 'the refused attempt is stored');
-select ok((select details ? 'distance_m' and not (details ? 'latitude') from public.attendance_audit_log where action = 'LOCATION_CHECK_FAILED'),
+select is((select count(*)::int from public.attendance_location_checks where outcome = 'LOCATION_CHECK_FAILED' and user_id = 'd9000000-0000-4000-8000-000000000004'), 1, 'the refused attempt is stored');
+select ok((select details ? 'distance_m' and not (details ? 'latitude') from public.attendance_audit_log where action = 'LOCATION_CHECK_FAILED' and target_user_id = 'd9000000-0000-4000-8000-000000000004'),
   'its audit entry has the distance but no coordinates');
 select throws_ok($$ select private.log_location_check('d9000000-0000-4000-8000-000000000004', null, 'CHECK_IN') $$, '23514', null,
   'only location outcomes can be logged as checks');
@@ -120,7 +120,7 @@ select throws_ok($$ update public.attendance_sessions set check_in_latitude = 12
 update public.attendance_location_checks set created_at = now() - interval '91 days';
 select is(private.purge_expired_attendance_locations(), 1, 'the purge clears expired coordinates');
 select ok((select latitude is null and accuracy_m is null and distance_m is not null and outcome = 'LOCATION_CHECK_FAILED'
-           from public.attendance_location_checks), 'coordinates are gone, outcome and distance stay');
+           from public.attendance_location_checks where user_id = 'd9000000-0000-4000-8000-000000000004'), 'coordinates are gone, outcome and distance stay');
 
 select * from finish();
 rollback;

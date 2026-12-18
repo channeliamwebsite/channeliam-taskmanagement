@@ -2,7 +2,7 @@
 
 import { refresh } from "@/lib/refresh-all";
 
-import { parseCheckInLocation, parseCheckInResult, type CheckInResult } from "@/lib/hr/geofence";
+import { parseCheckInLocation, parseCheckInResult, type CheckInRefusal, type CheckInResult } from "@/lib/hr/geofence";
 
 import { dbError, fail, getActor, isUuid, ok, type ActionResult } from "./shared";
 
@@ -13,7 +13,12 @@ import { dbError, fail, getActor, isUuid, ok, type ActionResult } from "./shared
  * public.attendance_check_in_with_location; the browser sends only the raw
  * reading (or why there is none), never an "inside the office" answer.
  */
-export async function checkIn(workspaceId: string, location?: unknown): Promise<ActionResult<CheckInResult & { ok: true }>> {
+export type CheckInOutcome =
+  | { checkedIn: true; result: Extract<CheckInResult, { ok: true }> }
+  /** Enforcement refused the location (072): nothing was created; the attempt is recorded. */
+  | { checkedIn: false; refusal: CheckInRefusal };
+
+export async function checkIn(workspaceId: string, location?: unknown): Promise<ActionResult<CheckInOutcome>> {
   const actor = await getActor();
   if (!actor.ok) return actor;
   if (!isUuid(workspaceId)) return fail("Invalid workspace.");
@@ -31,10 +36,11 @@ export async function checkIn(workspaceId: string, location?: unknown): Promise<
   if (!result.ok) {
     // A refused attempt is already recorded by the database; refresh so the page shows its state.
     refresh();
+    if (result.refusal) return ok({ checkedIn: false, refusal: result.refusal });
     return fail(result.message);
   }
   refresh();
-  return ok(result);
+  return ok({ checkedIn: true, result });
 }
 
 /** Starts a break in the caller's open session (database time; one break at a time). */

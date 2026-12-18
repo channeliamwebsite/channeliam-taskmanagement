@@ -786,9 +786,64 @@ export type Database = {
           },
         ]
       }
+      hr_geofence_enforcement_changes: {
+        Row: {
+          accuracy_max_m: number | null
+          changed_at: string
+          changed_by: string | null
+          enabled: boolean
+          id: number
+          office_location_id: string | null
+          office_name: string | null
+          radius_m: number | null
+          reason: string | null
+        }
+        ComputedFields: never
+        Insert: {
+          accuracy_max_m?: number | null
+          changed_at?: string
+          changed_by?: string | null
+          enabled: boolean
+          id?: number
+          office_location_id?: string | null
+          office_name?: string | null
+          radius_m?: number | null
+          reason?: string | null
+        }
+        Update: {
+          accuracy_max_m?: number | null
+          changed_at?: string
+          changed_by?: string | null
+          enabled?: boolean
+          id?: number
+          office_location_id?: string | null
+          office_name?: string | null
+          radius_m?: number | null
+          reason?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "hr_geofence_enforcement_changes_changed_by_fkey"
+            columns: ["changed_by"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "hr_geofence_enforcement_changes_office_location_id_fkey"
+            columns: ["office_location_id"]
+            isOneToOne: false
+            referencedRelation: "hr_office_locations"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       hr_geofence_policy: {
         Row: {
+          enforcement_changed_at: string | null
+          enforcement_changed_by: string | null
           enforcement_enabled: boolean
+          enforcement_reason: string | null
           gps_accuracy_max_m: number
           id: boolean
           location_retention_days: number
@@ -797,7 +852,10 @@ export type Database = {
         }
         ComputedFields: never
         Insert: {
+          enforcement_changed_at?: string | null
+          enforcement_changed_by?: string | null
           enforcement_enabled?: boolean
+          enforcement_reason?: string | null
           gps_accuracy_max_m?: number
           id?: boolean
           location_retention_days?: number
@@ -805,7 +863,10 @@ export type Database = {
           updated_by?: string | null
         }
         Update: {
+          enforcement_changed_at?: string | null
+          enforcement_changed_by?: string | null
           enforcement_enabled?: boolean
+          enforcement_reason?: string | null
           gps_accuracy_max_m?: number
           id?: boolean
           location_retention_days?: number
@@ -813,6 +874,13 @@ export type Database = {
           updated_by?: string | null
         }
         Relationships: [
+          {
+            foreignKeyName: "hr_geofence_policy_enforcement_changed_by_fkey"
+            columns: ["enforcement_changed_by"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
           {
             foreignKeyName: "hr_geofence_policy_updated_by_fkey"
             columns: ["updated_by"]
@@ -2378,7 +2446,6 @@ export type Database = {
           total: number
         }[]
       }
-      attendance_check_in: { Args: { p_workspace_id: string }; Returns: string }
       attendance_check_out: { Args: Record<PropertyKey, never>; Returns: string }
       attendance_end_break: { Args: Record<PropertyKey, never>; Returns: string }
       attendance_start_break: { Args: Record<PropertyKey, never>; Returns: string }
@@ -2509,6 +2576,7 @@ export type Database = {
       hr_save_company_wfh_day: { Args: { p_date: string; p_description?: string; p_id?: string; p_name: string }; Returns: string }
       hr_save_office_location: { Args: { p_id?: string; p_latitude: number; p_longitude: number; p_name: string; p_radius_m?: number }; Returns: string }
       hr_set_office_location_active: { Args: { p_active: boolean; p_id: string }; Returns: undefined }
+      hr_set_geofence_enforcement: { Args: { p_enabled: boolean; p_reason?: string }; Returns: Json }
       hr_set_work_arrangement: { Args: { p_effective_from?: string; p_user_id: string; p_work_mode: Database["public"]["Enums"]["hr_work_mode"] }; Returns: string }
       hr_set_identity: { Args: { p_aadhaar_last4: string; p_pan_ciphertext: string; p_pan_key_version: number; p_pan_last4: string; p_update_aadhaar: boolean; p_update_pan: boolean; p_user_id: string }; Returns: undefined }
       hr_working_days: { Args: { p_end: string; p_start: string }; Returns: number }

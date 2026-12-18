@@ -16,7 +16,26 @@ export function isWorkMode(value: unknown): value is WorkMode {
   return typeof value === "string" && (WORK_MODES as string[]).includes(value);
 }
 
-export type GeofencePolicy = { enforcementEnabled: boolean; gpsAccuracyMaxM: number; retentionDays: number };
+export type GeofencePolicy = {
+  enforcementEnabled: boolean;
+  gpsAccuracyMaxM: number;
+  retentionDays: number;
+  /** Last enforcement change (072); null before the first one. */
+  enforcementChangedAt: string | null;
+  enforcementChangedBy: string | null;
+  enforcementReason: string | null;
+};
+/** One row of the enforcement history (072). */
+export type EnforcementChange = {
+  id: number;
+  enabled: boolean;
+  reason: string | null;
+  changedAt: string;
+  changedBy: string | null;
+  officeName: string | null;
+  radiusM: number | null;
+  accuracyMaxM: number | null;
+};
 export type OfficeLocation = { id: string; name: string; latitude: number; longitude: number; radiusM: number; isActive: boolean; updatedAt: string };
 export type WorkArrangement = { id: string; userId: string; mode: WorkMode; effectiveFrom: string; updatedAt: string };
 export type CompanyWfhDay = { id: string; name: string; date: string; description: string | null; isActive: boolean };
@@ -119,16 +138,42 @@ export type LocationStatus = "PASSED" | "FAILED" | "PERMISSION_DENIED" | "ACCURA
 export type CheckInRequirement =
   | { canCheckIn: false; reason: "SUPER_ADMIN" }
   | { canCheckIn: true; workMode: WorkMode; locationRequired: boolean; bypass: string | null; enforced: boolean; accuracyMaxM: number; officeConfigured: boolean };
+/** A check-in refused for its location (072, enforcement on). No session was created. */
+export type CheckInRefusal = {
+  status: LocationStatus | null;
+  reason: string | null;
+  distanceM: number | null;
+  radiusM: number | null;
+  accuracyM: number | null;
+  accuracyMaxM: number | null;
+  message: string;
+};
 export type CheckInResult =
   | { ok: true; status: LocationStatus | null; reason: string | null; distanceM: number | null; radiusM: number | null; enforced: boolean }
-  | { ok: false; code: string; message: string };
+  | { ok: false; code: string; message: string; refusal?: CheckInRefusal };
 
 /** The database's jsonb answer to a typed result. */
 export function parseCheckInResult(raw: unknown): CheckInResult {
   const r = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
   const num = (v: unknown) => (typeof v === "number" ? v : typeof v === "string" && v !== "" && Number.isFinite(Number(v)) ? Number(v) : null);
   if (r.ok !== true) {
-    return { ok: false, code: typeof r.code === "string" ? r.code : "UNKNOWN", message: typeof r.message === "string" ? r.message : "Could not check in. Please try again." };
+    const code = typeof r.code === "string" ? r.code : "UNKNOWN";
+    const message = typeof r.message === "string" ? r.message : "Could not check in. Please try again.";
+    if (code !== "LOCATION_REFUSED") return { ok: false, code, message };
+    return {
+      ok: false,
+      code,
+      message,
+      refusal: {
+        status: typeof r.location_status === "string" ? (r.location_status as LocationStatus) : null,
+        reason: typeof r.reason === "string" ? r.reason : null,
+        distanceM: num(r.distance_m),
+        radiusM: num(r.radius_m),
+        accuracyM: num(r.accuracy_m),
+        accuracyMaxM: num(r.accuracy_max_m),
+        message,
+      },
+    };
   }
   return {
     ok: true,
@@ -167,4 +212,82 @@ export function checkInMessage(r: Extract<CheckInResult, { ok: true }>): string 
   return r.enforced
     ? `Checked in, but ${why}${distance}.`
     : `Checked in. Location check: ${why}${distance}. Not enforced yet.`;
+}
+
+/** Shown before a Super Admin turns enforcement on (wording agreed for phase 4). */
+export const ENFORCEMENT_WARNING =
+  "Employees assigned to OFFICE and HYBRID office days must check in within the configured office radius. Remote and approved WFH attendance remain available.";
+export const ENFORCEMENT_REASON_MIN = 5;
+export const ENFORCEMENT_REASON_MAX = 500;
+
+/** A reason is required to turn enforcement on (5-500 characters) and optional to turn it off. */
+export function validateEnforcementReason(enabled: unknown, raw: unknown): Result<{ enabled: boolean; reason: string | null }> {
+  if (typeof enabled !== "boolean") return { ok: false, error: "Choose on or off." };
+  const reason = typeof raw === "string" ? raw.trim() : "";
+  if (reason.length > ENFORCEMENT_REASON_MAX) return { ok: false, error: `Keep the reason to ${ENFORCEMENT_REASON_MAX} characters or fewer.` };
+  if (enabled && reason.length < ENFORCEMENT_REASON_MIN) {
+    return { ok: false, error: `Give a reason (at least ${ENFORCEMENT_REASON_MIN} characters) for turning geofence enforcement on.` };
+  }
+  return { ok: true, value: { enabled, reason: reason || null } };
+}
+
+export type RefusalAdvice = { title: string; detail: string; steps: string[] };
+
+const PERMISSION_STEPS = [
+  "Phone (Chrome): tap the icon left of the address, then Permissions → Location → Allow.",
+  "iPhone (Safari): Settings → Privacy & Security → Location Services → Safari Websites → While Using the App, and turn on Precise Location.",
+  "Computer: click the icon left of the address, set Location to Allow, then reload the page.",
+];
+
+/** What the employee sees after a refused check-in: what happened and what to do. */
+export function refusalAdvice(r: CheckInRefusal): RefusalAdvice {
+  const m = (v: number | null) => (v === null ? null : Math.round(v));
+  switch (r.reason) {
+    case "OUTSIDE_RADIUS":
+      return {
+        title: "You are outside the office area",
+        detail:
+          m(r.distanceM) !== null && m(r.radiusM) !== null
+            ? `Your location is about ${m(r.distanceM)} m from the office. Check-in works within ${m(r.radiusM)} m.`
+            : "Your location is outside the office check-in area.",
+        steps: ["Check in once you are at the office.", "If you are at the office, move near a window or outside for a better GPS fix, then try again."],
+      };
+    case "ACCURACY_TOO_LOW":
+      return {
+        title: "Your location is not precise enough",
+        detail:
+          m(r.accuracyM) !== null
+            ? `Your device located you to about ${m(r.accuracyM)} m; ${m(r.accuracyMaxM) ?? 50} m or better is needed.`
+            : `A location accurate to ${m(r.accuracyMaxM) ?? 50} m or better is needed.`,
+        steps: [
+          "Turn on precise location (and Wi-Fi) on your phone.",
+          "Move near a window or outside for a few seconds, then try again.",
+          "Laptops and desktops often cannot locate precisely; use your phone if this keeps happening.",
+        ],
+      };
+    case "PERMISSION_DENIED":
+      return { title: "Location access is blocked", detail: "This site needs your location once, when you check in.", steps: PERMISSION_STEPS };
+    case "POSITION_UNAVAILABLE":
+    case "TIMEOUT":
+    case "NO_LOCATION":
+      return {
+        title: "Your location is unavailable",
+        detail: "Your device did not provide a location.",
+        steps: ["Turn on location services on your device.", "Move near a window or outside, then try again.", ...PERMISSION_STEPS.slice(0, 1)],
+      };
+    case "UNSUPPORTED":
+      return {
+        title: "This browser cannot share its location",
+        detail: "Location is needed to check in at the office.",
+        steps: ["Open this page in Chrome or Safari on your phone.", "Allow location when asked."],
+      };
+    case "NO_OFFICE_CONFIGURED":
+      return { title: "Office location unavailable", detail: "No office location is set up for check-in.", steps: ["Contact your Super Admin or HR."] };
+    default:
+      return {
+        title: "Your location could not be verified",
+        detail: r.message || "The check-in could not confirm your location.",
+        steps: ["Try again in a moment.", "If it keeps failing, contact your Super Admin or HR."],
+      };
+  }
 }

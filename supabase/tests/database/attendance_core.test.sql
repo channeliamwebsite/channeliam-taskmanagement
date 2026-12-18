@@ -33,11 +33,11 @@ set local role authenticated;
 set local request.jwt.claims to '{"sub":"e1000000-0000-4000-8000-000000000003","role":"authenticated"}';
 select throws_ok($$ select public.attendance_check_out() $$,
   '23514', 'You are not checked in.', 'check-out without an active check-in is refused');
-select lives_ok($$ select public.attendance_check_in('e2000000-0000-4000-8000-000000000001') $$, 'iv checks in to W1');
-select throws_ok($$ select public.attendance_check_in('e2000000-0000-4000-8000-000000000001') $$,
-  '23505', 'You are already checked in. Check out first.', 'a second check-in is refused');
-select throws_ok($$ select public.attendance_check_in('e2000000-0000-4000-8000-000000000002') $$,
-  '23505', null, 'including in another workspace (one open session overall)');
+select lives_ok($$ select public.attendance_check_in_with_location('e2000000-0000-4000-8000-000000000001', null, null, null, null) $$, 'iv checks in to W1');
+select is(public.attendance_check_in_with_location('e2000000-0000-4000-8000-000000000001', null, null, null, null) ->> 'message',
+  'You are already checked in. Check out first.', 'a second check-in is refused');
+select is(public.attendance_check_in_with_location('e2000000-0000-4000-8000-000000000002', null, null, null, null) ->> 'ok',
+  'false', 'including in another workspace (one open session overall)');
 select is((select count(*)::int from public.attendance_sessions where check_out_at is null), 1, 'iv sees one open session');
 select ok((select check_in_at = now() and work_date = (now() at time zone 'Asia/Kolkata')::date
            from public.attendance_sessions where check_out_at is null),
@@ -59,32 +59,32 @@ select is((select count(*)::int from public.attendance_sessions where check_out_
 select throws_ok($$ select public.attendance_check_out() $$, '23514', null, 'a second check-out is refused');
 -- Since 033 (decided 2026-11-03) there is one session per day: checking in
 -- again after checking out the same day is refused.
-select throws_ok($$ select public.attendance_check_in('e2000000-0000-4000-8000-000000000001') $$,
-  '23505', 'You have already checked out today. Attendance allows one check-in per day.',
+select is(public.attendance_check_in_with_location('e2000000-0000-4000-8000-000000000001', null, null, null, null) ->> 'message',
+  'You have already checked out today. Attendance allows one check-in per day.',
   'checking in again after checking out the same day is refused (one session per day, 033)');
 select is((select count(*)::int from public.attendance_sessions), 1, 'iv still has one session');
 select is((select string_agg(action, ',' order by id) from public.attendance_audit_log),
-  'CHECK_IN,CHECK_OUT', 'each check-in and check-out is in iv''s audit history');
+  'LOCATION_CHECK_FAILED,CHECK_IN,CHECK_OUT', 'each check-in (with its location outcome, 071) and check-out is in iv''s audit history');
 select is((select count(*)::int from public.attendance_audit_log where actor_id is distinct from 'e1000000-0000-4000-8000-000000000003'), 0,
   'with iv as the actor');
 
 -- Membership is required.
 set local request.jwt.claims to '{"sub":"e1000000-0000-4000-8000-000000000004","role":"authenticated"}';
-select throws_ok($$ select public.attendance_check_in('e2000000-0000-4000-8000-000000000002') $$,
+select throws_ok($$ select public.attendance_check_in_with_location('e2000000-0000-4000-8000-000000000002', null, null, null, null) $$,
   '42501', 'You can only record attendance in a workspace you belong to', 'iv2 cannot check in to a workspace they are not in');
-select throws_ok($$ select public.attendance_check_in(null) $$, '42501', null, 'nor without a workspace');
-select lives_ok($$ select public.attendance_check_in('e2000000-0000-4000-8000-000000000001') $$, 'iv2 checks in to W1');
+select throws_ok($$ select public.attendance_check_in_with_location(null, null, null, null, null) $$, '42501', null, 'nor without a workspace');
+select lives_ok($$ select public.attendance_check_in_with_location('e2000000-0000-4000-8000-000000000001', null, null, null, null) $$, 'iv2 checks in to W1');
 
 -- ---------------------------------------------------------------------------
 -- Visibility: own records; super admins company-wide; admins only their own
 -- ---------------------------------------------------------------------------
 select is((select count(*)::int from public.attendance_sessions), 1, 'iv2 sees only their own session');
-select is((select count(*)::int from public.attendance_audit_log), 1, 'and only their own audit entry');
+select is((select count(*)::int from public.attendance_audit_log), 2, 'and only their own audit entries (check-in and its location outcome)');
 
 set local request.jwt.claims to '{"sub":"e1000000-0000-4000-8000-000000000002","role":"authenticated"}';
 select is((select count(*)::int from public.attendance_sessions), 0, 'a workspace admin cannot see their members'' attendance');
 select is((select count(*)::int from public.attendance_audit_log), 0, 'nor their attendance audit history');
-select lives_ok($$ select public.attendance_check_in('e2000000-0000-4000-8000-000000000001') $$, 'admins record their own attendance');
+select lives_ok($$ select public.attendance_check_in_with_location('e2000000-0000-4000-8000-000000000001', null, null, null, null) $$, 'admins record their own attendance');
 select is((select count(*)::int from public.attendance_sessions), 1, 'and see only that');
 select lives_ok($$ select public.attendance_check_out() $$, 'the admin checks out');
 
@@ -96,7 +96,7 @@ select is((select count(*)::int from public.attendance_sessions where user_id in
   'e1000000-0000-4000-8000-000000000002', 'e1000000-0000-4000-8000-000000000003', 'e1000000-0000-4000-8000-000000000004')), 3,
   'a super admin sees attendance company-wide, even outside their workspaces (one session each since 033)');
 select ok((select count(*) from public.attendance_audit_log) >= 6, 'and the whole attendance audit log');
-select throws_ok($$ select public.attendance_check_in('e2000000-0000-4000-8000-000000000001') $$,
+select throws_ok($$ select public.attendance_check_in_with_location('e2000000-0000-4000-8000-000000000001', null, null, null, null) $$,
   '42501', null, 'but records their own attendance only where they are a member');
 select throws_ok($$ update public.attendance_sessions set check_out_at = now() $$, '42501', null,
   'and cannot edit anyone''s times directly either');
@@ -139,7 +139,7 @@ select throws_ok($$ delete from auth.users where id = 'e1000000-0000-4000-8000-0
 -- Timezone: work_date follows the workspace timezone.
 set local role authenticated;
 set local request.jwt.claims to '{"sub":"e1000000-0000-4000-8000-000000000005","role":"authenticated"}';
-select lives_ok($$ select public.attendance_check_in('e2000000-0000-4000-8000-000000000002') $$, 'ot checks in to W2 (New York)');
+select lives_ok($$ select public.attendance_check_in_with_location('e2000000-0000-4000-8000-000000000002', null, null, null, null) $$, 'ot checks in to W2 (New York)');
 select is((select work_date from public.attendance_sessions where check_out_at is null),
   (now() at time zone 'America/New_York')::date, 'work_date is the New York date there');
 reset role;

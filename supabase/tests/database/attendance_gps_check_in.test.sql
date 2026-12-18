@@ -52,7 +52,7 @@ select lives_ok($$ select public.hr_set_hybrid_remote_days('e7000000-0000-4000-8
 select throws_ok($$ select public.hr_set_hybrid_remote_days('e7000000-0000-4000-8000-000000000006', array[7]::smallint[]) $$, '22023', null, 'weekdays are 0-6');
 select throws_ok($$ select public.hr_set_hybrid_remote_days('e7000000-0000-4000-8000-000000000001', '{}'::smallint[]) $$, '22023', null, 'not for a super admin');
 select throws_ok($$ select pg_temp.check_in(12.971599, 77.594566, 10, null) $$, '42501', null, '10. super admin cannot check in with location');
-select throws_ok($$ select public.attendance_check_in('e8000000-0000-4000-8000-000000000001') $$, '42501', null, '10. nor through the old check-in');
+select ok(to_regprocedure('public.attendance_check_in(uuid)') is null, '10. the old 1-argument check-in is gone (072)');
 select is(public.attendance_check_in_requirement('e8000000-0000-4000-8000-000000000001') ->> 'can_check_in', 'false', 'the screen is told SA cannot check in');
 
 -- Employees cannot change schedules or the policy.
@@ -65,15 +65,15 @@ select throws_ok($$ insert into public.hr_hybrid_remote_days (user_id, weekday) 
 -- ---------------------------------------------------------------------------
 select pg_temp.as_user(2);
 select is(public.attendance_check_in_requirement('e8000000-0000-4000-8000-000000000001') ->> 'location_required', 'true', 'OFFICE needs a location');
-select is((select format('%s|%s|%s|%s', r ->> 'ok', r ->> 'location_status', r ->> 'reason', (r ->> 'distance_m')::numeric between 40 and 50)
+select is((select format('%s|%s|%s|%s', r ->> 'ok', r ->> 'location_status', r ->> 'reason', ((r ->> 'distance_m')::numeric between 40 and 50)::text)
            from (select pg_temp.check_in(12.972000, 77.594566, 20, null) as r) x),
   'true|PASSED|INSIDE_RADIUS|true', '1. OFFICE inside the radius (about 45 m) passes');
-select is((select format('%s|%s|%s', check_in_location_status, check_in_latitude is not null, check_in_accuracy_m) from public.attendance_sessions
+select is((select format('%s|%s|%s', check_in_location_status, (check_in_latitude is not null)::text, check_in_accuracy_m) from public.attendance_sessions
            where user_id = 'e7000000-0000-4000-8000-000000000002'), 'PASSED|true|20.00', '   and the session keeps the coordinates');
 
 select pg_temp.as_user(3);
 select is(pg_temp.check_in(12.981599, 77.594566, 15, null) ->> 'reason', 'OUTSIDE_RADIUS', '2. OFFICE outside the radius fails (recorded)');
-select is((select format('%s|%s|%s', check_in_location_status, check_in_latitude is null, check_in_distance_m > 1000) from public.attendance_sessions
+select is((select format('%s|%s|%s', check_in_location_status, (check_in_latitude is null)::text, (check_in_distance_m > 1000)::text) from public.attendance_sessions
            where user_id = 'e7000000-0000-4000-8000-000000000003'), 'FAILED|true|true', '   checked in anyway (not enforced), without coordinates');
 
 select pg_temp.as_user(4);
@@ -91,17 +91,16 @@ select pg_temp.as_user(8);
 select is(pg_temp.check_in(null, null, null, null) ->> 'reason', 'NO_LOCATION', '5. pending WFH does not bypass the geofence');
 
 select pg_temp.as_user(9);
-select is(pg_temp.check_in(null, null, null, 'permission_denied') - 'session_id',
+select is(pg_temp.check_in(null, null, null, 'permission_denied') - 'session_id' - 'radius_m' - 'distance_m',
   '{"ok": true, "reason": "PERMISSION_DENIED", "enforced": false, "location_status": "PERMISSION_DENIED"}'::jsonb, '8. permission denied is recorded');
 
 select pg_temp.as_user(10);
 select is(pg_temp.check_in(12.971599, 77.594566, 120, null) ->> 'reason', 'ACCURACY_TOO_LOW', '9. accuracy worse than 50 m is rejected (recorded)');
-select is((select format('%s|%s', check_in_location_status, check_in_latitude is null) from public.attendance_sessions
+select is((select format('%s|%s', check_in_location_status, (check_in_latitude is null)::text) from public.attendance_sessions
            where user_id = 'e7000000-0000-4000-8000-000000000010'), 'ACCURACY_REJECTED|true', '   no coordinates kept');
 
 select pg_temp.as_user(12);
-select lives_ok($$ select public.attendance_check_in('e8000000-0000-4000-8000-000000000001') $$, 'the old 1-argument check-in still works');
-select throws_ok($$ select public.attendance_check_in('e8000000-0000-4000-8000-000000000001') $$, '23505', null, '   with its old error on a second try');
+select lives_ok($$ select public.attendance_check_in_with_location('e8000000-0000-4000-8000-000000000001', null, null, null, null) $$, 'a check-in without a location works while not enforced');
 select is(pg_temp.check_in(12.971599, 77.594566, 10, null) ->> 'code', 'ALREADY_CHECKED_IN', 'a second check-in is returned, not raised');
 
 -- 6. Company-wide WFH today (added as postgres: the RPC refuses weekly offs).
@@ -140,10 +139,10 @@ select is((select count(*)::int from public.attendance_audit_log a join public.a
            where c.user_id::text like 'e7000000%' and a.details ? 'latitude'), 0, '   the audit log never holds coordinates');
 select is((select count(*)::int from public.attendance_audit_log where action = 'HYBRID_SCHEDULE_SET'), 2, 'hybrid schedule changes are audited');
 select is((select enforcement_enabled::text from public.hr_geofence_policy), 'false', 'enforcement is still off');
-select throws_ok($$ update public.hr_geofence_policy set enforcement_enabled = true $$, '23514', null, 'and still locked');
+select throws_ok($$ update public.hr_geofence_policy set enforcement_enabled = true $$, '42501', null, 'and cannot be switched directly (072 guard)');
 
 -- 7. Holidays and weekly offs: no special location rule; the existing day classification is untouched.
-select is((select count(*)::int from pg_proc where proname in ('hr_working_days', 'hr_cl_credits', 'hr_leave_balance')), 3,
+select is((select count(distinct proname)::int from pg_proc where proname in ('hr_working_days', 'hr_cl_credits', 'hr_leave_balance')), 3,
   '7. leave and working-day functions are still there');
 
 -- Anonymous: nothing.

@@ -192,8 +192,93 @@ export type Database = {
           },
         ]
       }
+      attendance_location_checks: {
+        Row: {
+          accuracy_m: number | null
+          created_at: string
+          distance_m: number | null
+          id: string
+          latitude: number | null
+          longitude: number | null
+          office_location_id: string | null
+          outcome: string
+          radius_m: number | null
+          session_id: string | null
+          user_id: string
+          work_mode: Database["public"]["Enums"]["hr_work_mode"] | null
+          workspace_id: string | null
+        }
+        ComputedFields: never
+        Insert: {
+          accuracy_m?: number | null
+          created_at?: string
+          distance_m?: number | null
+          id?: string
+          latitude?: number | null
+          longitude?: number | null
+          office_location_id?: string | null
+          outcome: string
+          radius_m?: number | null
+          session_id?: string | null
+          user_id: string
+          work_mode?: Database["public"]["Enums"]["hr_work_mode"] | null
+          workspace_id?: string | null
+        }
+        Update: {
+          accuracy_m?: number | null
+          created_at?: string
+          distance_m?: number | null
+          id?: string
+          latitude?: number | null
+          longitude?: number | null
+          office_location_id?: string | null
+          outcome?: string
+          radius_m?: number | null
+          session_id?: string | null
+          user_id?: string
+          work_mode?: Database["public"]["Enums"]["hr_work_mode"] | null
+          workspace_id?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "attendance_location_checks_office_location_id_fkey"
+            columns: ["office_location_id"]
+            isOneToOne: false
+            referencedRelation: "hr_office_locations"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "attendance_location_checks_session_id_fkey"
+            columns: ["session_id"]
+            isOneToOne: false
+            referencedRelation: "attendance_sessions"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "attendance_location_checks_user_id_fkey"
+            columns: ["user_id"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "attendance_location_checks_workspace_id_fkey"
+            columns: ["workspace_id"]
+            isOneToOne: false
+            referencedRelation: "workspaces"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       attendance_sessions: {
         Row: {
+          check_in_accuracy_m: number | null
+          check_in_distance_m: number | null
+          check_in_latitude: number | null
+          check_in_location_checked_at: string | null
+          check_in_location_status: string | null
+          check_in_longitude: number | null
+          check_in_office_location_id: string | null
           check_in_at: string
           check_out_at: string | null
           created_at: string
@@ -204,6 +289,13 @@ export type Database = {
         }
         ComputedFields: never
         Insert: {
+          check_in_accuracy_m?: number | null
+          check_in_distance_m?: number | null
+          check_in_latitude?: number | null
+          check_in_location_checked_at?: string | null
+          check_in_location_status?: string | null
+          check_in_longitude?: number | null
+          check_in_office_location_id?: string | null
           check_in_at?: string
           check_out_at?: string | null
           created_at?: string
@@ -213,6 +305,13 @@ export type Database = {
           workspace_id: string
         }
         Update: {
+          check_in_accuracy_m?: number | null
+          check_in_distance_m?: number | null
+          check_in_latitude?: number | null
+          check_in_location_checked_at?: string | null
+          check_in_location_status?: string | null
+          check_in_longitude?: number | null
+          check_in_office_location_id?: string | null
           check_in_at?: string
           check_out_at?: string | null
           created_at?: string
@@ -222,6 +321,13 @@ export type Database = {
           workspace_id?: string
         }
         Relationships: [
+          {
+            foreignKeyName: "attendance_sessions_check_in_office_location_id_fkey"
+            columns: ["check_in_office_location_id"]
+            isOneToOne: false
+            referencedRelation: "hr_office_locations"
+            referencedColumns: ["id"]
+          },
           {
             foreignKeyName: "attendance_sessions_user_id_fkey"
             columns: ["user_id"]
@@ -509,6 +615,58 @@ export type Database = {
         Relationships: [
         ]
       }
+      hr_company_wfh_days: {
+        Row: {
+          created_at: string
+          created_by: string | null
+          description: string | null
+          id: string
+          is_active: boolean
+          name: string
+          updated_at: string
+          updated_by: string | null
+          wfh_date: string
+        }
+        ComputedFields: never
+        Insert: {
+          created_at?: string
+          created_by?: string | null
+          description?: string | null
+          id?: string
+          is_active?: boolean
+          name: string
+          updated_at?: string
+          updated_by?: string | null
+          wfh_date: string
+        }
+        Update: {
+          created_at?: string
+          created_by?: string | null
+          description?: string | null
+          id?: string
+          is_active?: boolean
+          name?: string
+          updated_at?: string
+          updated_by?: string | null
+          wfh_date?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "hr_company_wfh_days_created_by_fkey"
+            columns: ["created_by"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "hr_company_wfh_days_updated_by_fkey"
+            columns: ["updated_by"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       hr_employee_identity: {
         Row: {
           aadhaar_last4: string | null
@@ -617,6 +775,42 @@ export type Database = {
             foreignKeyName: "hr_employee_profiles_user_id_fkey"
             columns: ["user_id"]
             isOneToOne: true
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      hr_geofence_policy: {
+        Row: {
+          enforcement_enabled: boolean
+          gps_accuracy_max_m: number
+          id: boolean
+          location_retention_days: number
+          updated_at: string
+          updated_by: string | null
+        }
+        ComputedFields: never
+        Insert: {
+          enforcement_enabled?: boolean
+          gps_accuracy_max_m?: number
+          id?: boolean
+          location_retention_days?: number
+          updated_at?: string
+          updated_by?: string | null
+        }
+        Update: {
+          enforcement_enabled?: boolean
+          gps_accuracy_max_m?: number
+          id?: boolean
+          location_retention_days?: number
+          updated_at?: string
+          updated_by?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "hr_geofence_policy_updated_by_fkey"
+            columns: ["updated_by"]
+            isOneToOne: false
             referencedRelation: "profiles"
             referencedColumns: ["id"]
           },
@@ -804,6 +998,61 @@ export type Database = {
           },
         ]
       }
+      hr_office_locations: {
+        Row: {
+          created_at: string
+          created_by: string | null
+          id: string
+          is_active: boolean
+          latitude: number
+          longitude: number
+          name: string
+          radius_m: number
+          updated_at: string
+          updated_by: string | null
+        }
+        ComputedFields: never
+        Insert: {
+          created_at?: string
+          created_by?: string | null
+          id?: string
+          is_active?: boolean
+          latitude: number
+          longitude: number
+          name: string
+          radius_m?: number
+          updated_at?: string
+          updated_by?: string | null
+        }
+        Update: {
+          created_at?: string
+          created_by?: string | null
+          id?: string
+          is_active?: boolean
+          latitude?: number
+          longitude?: number
+          name?: string
+          radius_m?: number
+          updated_at?: string
+          updated_by?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "hr_office_locations_created_by_fkey"
+            columns: ["created_by"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "hr_office_locations_updated_by_fkey"
+            columns: ["updated_by"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       hr_public_holidays: {
         Row: {
           created_at: string
@@ -889,6 +1138,62 @@ export type Database = {
           {
             foreignKeyName: "hr_settings_updated_by_fkey"
             columns: ["updated_by"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      hr_work_arrangements: {
+        Row: {
+          created_at: string
+          created_by: string | null
+          effective_from: string
+          id: string
+          updated_at: string
+          updated_by: string | null
+          user_id: string
+          work_mode: Database["public"]["Enums"]["hr_work_mode"]
+        }
+        ComputedFields: never
+        Insert: {
+          created_at?: string
+          created_by?: string | null
+          effective_from: string
+          id?: string
+          updated_at?: string
+          updated_by?: string | null
+          user_id: string
+          work_mode?: Database["public"]["Enums"]["hr_work_mode"]
+        }
+        Update: {
+          created_at?: string
+          created_by?: string | null
+          effective_from?: string
+          id?: string
+          updated_at?: string
+          updated_by?: string | null
+          user_id?: string
+          work_mode?: Database["public"]["Enums"]["hr_work_mode"]
+        }
+        Relationships: [
+          {
+            foreignKeyName: "hr_work_arrangements_created_by_fkey"
+            columns: ["created_by"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "hr_work_arrangements_updated_by_fkey"
+            columns: ["updated_by"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "hr_work_arrangements_user_id_fkey"
+            columns: ["user_id"]
             isOneToOne: false
             referencedRelation: "profiles"
             referencedColumns: ["id"]
@@ -2151,6 +2456,11 @@ export type Database = {
       hr_log_pan_reveal: { Args: { p_reason: string; p_user_id: string }; Returns: undefined }
       hr_record_leave: { Args: { p_end: string; p_reason: string; p_start: string; p_type: Database["public"]["Enums"]["hr_leave_type"]; p_user_id: string }; Returns: string }
       hr_set_employee_code: { Args: { p_employee_code: string; p_user_id: string }; Returns: undefined }
+      hr_cancel_company_wfh_day: { Args: { p_id: string }; Returns: undefined }
+      hr_save_company_wfh_day: { Args: { p_date: string; p_description?: string; p_id?: string; p_name: string }; Returns: string }
+      hr_save_office_location: { Args: { p_id?: string; p_latitude: number; p_longitude: number; p_name: string; p_radius_m?: number }; Returns: string }
+      hr_set_office_location_active: { Args: { p_active: boolean; p_id: string }; Returns: undefined }
+      hr_set_work_arrangement: { Args: { p_effective_from?: string; p_user_id: string; p_work_mode: Database["public"]["Enums"]["hr_work_mode"] }; Returns: string }
       hr_set_identity: { Args: { p_aadhaar_last4: string; p_pan_ciphertext: string; p_pan_key_version: number; p_pan_last4: string; p_update_aadhaar: boolean; p_update_pan: boolean; p_user_id: string }; Returns: undefined }
       hr_working_days: { Args: { p_end: string; p_start: string }; Returns: number }
       project_task_counts: {
@@ -2264,6 +2574,7 @@ export type Database = {
         | "CL"
         | "LWP"
         | "WFH"
+      hr_work_mode: "OFFICE" | "REMOTE" | "HYBRID"
       notification_type:
         | "TASK_ASSIGNED"
         | "TASK_UNASSIGNED"
@@ -2486,6 +2797,7 @@ export const Constants = {
       ],
       hr_leave_status: ["PENDING", "APPROVED", "REJECTED", "CANCELLED"],
       hr_leave_type: ["CL", "LWP", "WFH"],
+      hr_work_mode: ["OFFICE", "REMOTE", "HYBRID"],
       notification_type: [
         "TASK_ASSIGNED",
         "TASK_UNASSIGNED",

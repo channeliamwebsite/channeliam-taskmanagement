@@ -102,6 +102,20 @@ const SAFE_DB_MESSAGES = [
   "You don't have permission to hand over this item",
   "Choose News, Creative or Digital",
   "Super Admin is read-only",
+  // Geofencing settings (069, 070)
+  "Office name must be 2 to 120 characters",
+  "Enter a valid latitude",
+  "The radius must be between 25 and 1000 metres",
+  "Office location not found",
+  "Only a super admin can change work arrangements",
+  "Choose Office, Remote or Hybrid",
+  "Choose a valid effective date",
+  "Super admins do not check in, so they have no work arrangement",
+  "Only a super admin can manage company work-from-home dates",
+  "That date is a public holiday, so no attendance is needed",
+  "That date is a weekly off, so no attendance is needed",
+  "There is already a company work-from-home day on that date",
+  "Company work-from-home day not found",
 ];
 
 /**

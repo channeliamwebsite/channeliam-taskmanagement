@@ -12,6 +12,7 @@ import { Label } from "@/components/ui/label";
 import { NativeSelect } from "@/components/ui/native-select";
 import { Textarea } from "@/components/ui/textarea";
 import { createWorkItem } from "@/lib/actions/workflow";
+import { PlatformLabel } from "./platform-icon";
 import { PRIORITIES, PRIORITY_LABELS, type Priority } from "@/lib/domain";
 import {
   DEPARTMENT_FOR_WORKFLOW,
@@ -38,6 +39,9 @@ const emptyPubs = (): Record<Destination, PubDraft> => ({
   WEBSITE: { enabled: true, assigneeId: "", scheduledAt: "" },
   INSTAGRAM: { enabled: true, assigneeId: "", scheduledAt: "" },
   FACEBOOK: { enabled: false, assigneeId: "", scheduledAt: "" },
+  YOUTUBE: { enabled: false, assigneeId: "", scheduledAt: "" },
+  LINKEDIN: { enabled: false, assigneeId: "", scheduledAt: "" },
+  TWITTER: { enabled: false, assigneeId: "", scheduledAt: "" },
 });
 
 /** One form: item + parallel stages + publishing plan, saved in one transaction. */
@@ -202,10 +206,10 @@ export function NewWorkItemButton({
             <fieldset className="grid gap-2 rounded-lg border border-border/70 p-3">
               <legend className="px-1 text-sm font-medium">Publishing (created automatically after approval)</legend>
               {DESTINATIONS.map((d) => (
-                <div key={d} className="grid gap-2 sm:grid-cols-[8rem_1fr_13rem] sm:items-center">
+                <div key={d} className="grid gap-2 sm:grid-cols-[9rem_1fr_13rem] sm:items-center">
                   <label className="flex items-center gap-2 text-sm">
                     <input type="checkbox" checked={pubs[d].enabled} onChange={(e) => setPubs((p) => ({ ...p, [d]: { ...p[d], enabled: e.target.checked } }))} />
-                    {DESTINATION_LABELS[d]}
+                    <PlatformLabel destination={d} />
                   </label>
                   {people(pubs[d].assigneeId, (v) => setPubs((p) => ({ ...p, [d]: { ...p[d], assigneeId: v } })), `${DESTINATION_LABELS[d]} publisher`, true)}
                   <Input type="datetime-local" value={pubs[d].scheduledAt} aria-label={`${DESTINATION_LABELS[d]} scheduled time`} className="h-9"

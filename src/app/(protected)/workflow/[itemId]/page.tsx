@@ -7,14 +7,16 @@ import { PriorityBadge, StatusBadge } from "@/components/app/badges";
 import { PageHeader, Section } from "@/components/app/page-header";
 import { StatCard } from "@/components/dashboard/widgets";
 import { Badge } from "@/components/ui/badge";
+import { PlatformLabel } from "@/components/workflow/platform-icon";
+import { AddPublicationButton, EditPublicationButton } from "@/components/workflow/publication-plan";
 import { HandoverButton, MarkPublishedButton, StageOwnerActions, StageReviewActions, VerifyButton } from "@/components/workflow/workflow-actions";
 import { getTask } from "@/lib/data/tasks";
 import { getWorkItem } from "@/lib/data/workflow";
 import { formatDate, formatDateTime } from "@/lib/domain";
-import { DESTINATION_LABELS, STAGE_LABELS, WORKFLOW_LABELS, formatDuration, itemPhases, stageMetrics } from "@/lib/workflow";
+import { DESTINATIONS, DESTINATION_LABELS, STAGE_LABELS, WORKFLOW_LABELS, formatDuration, itemPhases, stageMetrics } from "@/lib/workflow";
 
 import { getPageContext } from "../../_components/context";
-import { PipelineBadge, canCoordinate, pubState } from "../_shared";
+import { PipelineBadge, canCoordinate, loadFormOptions, pubState } from "../_shared";
 
 export const metadata: Metadata = { title: "Workflow item" };
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -46,6 +48,10 @@ export default async function WorkItemPage({ params }: PageProps<"/workflow/[ite
     createdAt: item.createdAt, completedAt: item.completedAt, productionDoneAt,
     publishedAts: required.map((p) => p.publishedAt), verifiedAts: required.map((p) => p.verifiedAt),
   });
+  // Plan editing (064 guard: the item's manager only, before publication).
+  const planOpen = !readOnly && coordinator && item.status !== "COMPLETED" && item.status !== "CANCELLED";
+  const members = planOpen ? (await loadFormOptions()).members : [];
+  const unplanned = DESTINATIONS.filter((d) => !item.publications.some((p) => p.destination === d));
   const pendingHandover = item.publications.some((p) => !p.taskId) && item.status !== "COMPLETED" && item.status !== "CANCELLED";
 
   return (
@@ -129,7 +135,12 @@ export default async function WorkItemPage({ params }: PageProps<"/workflow/[ite
           title={`Publishing (${item.publications.length})`}
           icon={Send}
           description="Each destination is a separate, accountable publishing task. The item completes only when every required destination is verified by someone other than its publisher."
-          action={!readOnly && coordinator && pendingHandover ? <HandoverButton itemId={item.id} /> : null}
+          action={
+            <span className="flex flex-wrap gap-1.5">
+              {planOpen ? <AddPublicationButton itemId={item.id} available={unplanned} members={members} /> : null}
+              {!readOnly && coordinator && pendingHandover ? <HandoverButton itemId={item.id} /> : null}
+            </span>
+          }
         >
           {item.publications.length === 0 ? (
             <p className="text-sm text-muted-foreground">No publishing destinations.</p>
@@ -142,7 +153,7 @@ export default async function WorkItemPage({ params }: PageProps<"/workflow/[ite
                   <li key={p.id} className="grid gap-2 py-3 sm:grid-cols-[1fr_auto] sm:items-center">
                     <div className="grid gap-0.5 text-sm">
                       <span className="flex flex-wrap items-center gap-2">
-                        <span className="font-medium">{DESTINATION_LABELS[p.destination]}</span>
+                        <PlatformLabel destination={p.destination} className="font-medium" />
                         <Badge variant={st.tone}>{st.label}</Badge>
                         {!p.isRequired ? <Badge variant="neutral">Optional</Badge> : null}
                         {p.taskId ? <Link href={`/tasks/${p.taskId}`} className="text-xs text-primary hover:underline">task →</Link> : null}
@@ -159,6 +170,7 @@ export default async function WorkItemPage({ params }: PageProps<"/workflow/[ite
                     </div>
                     {readOnly ? null : (
                       <span className="flex flex-wrap gap-1.5">
+                        {planOpen && !p.publishedAt ? <EditPublicationButton publication={p} members={members} /> : null}
                         {p.taskId && !p.publishedAt && (owner === me || coordinator) ? <MarkPublishedButton publicationId={p.id} destination={DESTINATION_LABELS[p.destination]} /> : null}
                         {p.publishedAt && !p.verifiedAt && coordinator && p.publishedBy !== me ? <VerifyButton publicationId={p.id} /> : null}
                         {p.publishedAt && !p.verifiedAt && p.publishedBy === me ? <span className="text-xs text-muted-foreground">Awaiting another verifier</span> : null}

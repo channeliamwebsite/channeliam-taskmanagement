@@ -5,6 +5,7 @@ import Link from "next/link";
 import { EmptyState, PageHeader, Section } from "@/components/app/page-header";
 import { StatCard } from "@/components/dashboard/widgets";
 import { Badge } from "@/components/ui/badge";
+import { PlatformIcon } from "@/components/workflow/platform-icon";
 import { MarkPublishedButton, VerifyButton } from "@/components/workflow/workflow-actions";
 import { listPublishingQueue } from "@/lib/data/workflow";
 import { formatDateTime } from "@/lib/domain";
@@ -61,6 +62,7 @@ export default async function PublishingPage() {
                         <span className="font-medium hover:underline">{item.title}</span>
                       </Link>
                       <span className="flex flex-wrap items-center gap-1.5">
+                        <PlatformIcon destination={d} className="size-5" />
                         <Badge variant={state.tone}>{state.label}</Badge>
                         {readOnly ? null : (
                           <>

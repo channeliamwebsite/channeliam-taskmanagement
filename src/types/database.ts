@@ -2282,7 +2282,7 @@ export type Database = {
         | "LEAVE_DECIDED"
         | "REPORT_REMINDER"
       priority_level: "LOW" | "MEDIUM" | "HIGH" | "URGENT"
-      publish_destination: "WEBSITE" | "INSTAGRAM" | "FACEBOOK"
+      publish_destination: "WEBSITE" | "INSTAGRAM" | "FACEBOOK" | "YOUTUBE" | "LINKEDIN" | "TWITTER"
       project_status:
         | "PLANNING"
         | "ACTIVE"
@@ -2505,7 +2505,7 @@ export const Constants = {
         "REPORT_REMINDER",
       ],
       priority_level: ["LOW", "MEDIUM", "HIGH", "URGENT"],
-      publish_destination: ["WEBSITE", "INSTAGRAM", "FACEBOOK"],
+      publish_destination: ["WEBSITE", "INSTAGRAM", "FACEBOOK", "YOUTUBE", "LINKEDIN", "TWITTER"],
       project_status: [
         "PLANNING",
         "ACTIVE",

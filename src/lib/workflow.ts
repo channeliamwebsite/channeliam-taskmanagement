@@ -9,7 +9,7 @@ export const WORKFLOW_TYPES = ["NEWS", "CREATIVE", "DIGITAL"] as const;
 export type WorkflowType = (typeof WORKFLOW_TYPES)[number];
 export const STAGE_KINDS = ["WRITING", "CREATIVE", "REVIEW", "PUBLISHING", "OTHER"] as const;
 export type StageKind = (typeof STAGE_KINDS)[number];
-export const DESTINATIONS = ["WEBSITE", "INSTAGRAM", "FACEBOOK"] as const;
+export const DESTINATIONS = ["WEBSITE", "INSTAGRAM", "FACEBOOK", "YOUTUBE", "LINKEDIN", "TWITTER"] as const;
 export type Destination = (typeof DESTINATIONS)[number];
 export type DepartmentCode = "NEWS" | "CREATIVE" | "DIGITAL";
 
@@ -21,7 +21,14 @@ export const STAGE_LABELS: Record<StageKind, string> = {
   PUBLISHING: "Publishing",
   OTHER: "Other",
 };
-export const DESTINATION_LABELS: Record<Destination, string> = { WEBSITE: "Website", INSTAGRAM: "Instagram", FACEBOOK: "Facebook" };
+export const DESTINATION_LABELS: Record<Destination, string> = {
+  WEBSITE: "Website",
+  INSTAGRAM: "Instagram",
+  FACEBOOK: "Facebook",
+  YOUTUBE: "YouTube",
+  LINKEDIN: "LinkedIn",
+  TWITTER: "X (Twitter)",
+};
 export const DEPARTMENT_FOR_WORKFLOW: Record<WorkflowType, DepartmentCode> = { NEWS: "NEWS", CREATIVE: "CREATIVE", DIGITAL: "DIGITAL" };
 
 export const isWorkflowType = (v: unknown): v is WorkflowType => WORKFLOW_TYPES.includes(v as WorkflowType);

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { canCompleteDirectly, changesRequested, formatDuration, itemPhases, pipelineStage, stageMetrics, sumMetrics } from "./workflow.ts";
+import { DESTINATIONS, DESTINATION_LABELS, canCompleteDirectly, changesRequested, formatDuration, isDestination, itemPhases, pipelineStage, stageMetrics, sumMetrics } from "./workflow.ts";
 
 const t = (min: number) => new Date(Date.UTC(2026, 11, 1, 9, 0) + min * 60_000).toISOString();
 
@@ -143,4 +143,14 @@ test("canCompleteDirectly: a stage's owner or a managing Admin/OM completes it; 
     assert.equal(canCompleteDirectly(kind, "ADMIN", false, true), true, `Admin owning the stage completes ${kind}`);
     assert.equal(canCompleteDirectly(kind, "OPERATIONAL_MANAGER", true), true, `Operational Manager completes ${kind}`);
   }
+});
+
+test("publishing destinations: YouTube, LinkedIn and X added, existing ones kept (068)", () => {
+  assert.deepEqual([...DESTINATIONS], ["WEBSITE", "INSTAGRAM", "FACEBOOK", "YOUTUBE", "LINKEDIN", "TWITTER"]);
+  assert.equal(DESTINATION_LABELS.YOUTUBE, "YouTube");
+  assert.equal(DESTINATION_LABELS.LINKEDIN, "LinkedIn");
+  assert.equal(DESTINATION_LABELS.TWITTER, "X (Twitter)");
+  for (const d of ["WEBSITE", "INSTAGRAM", "FACEBOOK", "YOUTUBE", "LINKEDIN", "TWITTER"]) assert.ok(isDestination(d), d);
+  assert.ok(!isDestination("TIKTOK"));
+  assert.ok(!isDestination("youtube"));
 });

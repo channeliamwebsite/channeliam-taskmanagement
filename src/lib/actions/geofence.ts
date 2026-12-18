@@ -1,13 +1,14 @@
 "use server";
 
 import { refresh } from "@/lib/refresh-all";
-import { validateArrangementInput, validateOfficeInput, validateRemoteWeekdays, validateWfhDayInput, type ArrangementInput, type OfficeInput, type WfhDayInput } from "@/lib/hr/geofence";
+import { validateArrangementInput, validateEnforcementReason, validateOfficeInput, validateRemoteWeekdays, validateWfhDayInput, type ArrangementInput, type OfficeInput, type WfhDayInput } from "@/lib/hr/geofence";
 
 import { dbError, fail, getActor, isUuid, ok, type ActionResult } from "./shared";
 
 // Geofencing settings (069/070), super admins only. Every write goes through a
 // SECURITY DEFINER RPC that checks the role again and audits the change; the
-// tables themselves grant no direct writes. Nothing here enables enforcement.
+// tables themselves grant no direct writes. Only setGeofenceEnforcement
+// (072) switches enforcement, and only when a super admin asks for it.
 
 async function superAdmin() {
   const actor = await getActor();
@@ -105,4 +106,24 @@ export async function setHybridRemoteDays(userId: string, weekdays: unknown): Pr
   if (error) return fail(dbError(error, "Could not save the hybrid schedule."));
   refresh();
   return ok();
+}
+
+/**
+ * Turns geofence enforcement on (reason required) or off (reason optional:
+ * the emergency switch). The database checks the role, the active office and
+ * the reason again, and records the change in the enforcement history.
+ */
+export async function setGeofenceEnforcement(enabled: boolean, reason?: string): Promise<ActionResult<{ changed: boolean }>> {
+  const actor = await superAdmin();
+  if (!actor.ok) return actor;
+  const parsed = validateEnforcementReason(enabled, reason);
+  if (!parsed.ok) return fail(parsed.error);
+  const { data, error } = await actor.supabase.rpc("hr_set_geofence_enforcement", {
+    p_enabled: parsed.value.enabled,
+    p_reason: parsed.value.reason ?? undefined,
+  });
+  if (error) return fail(dbError(error, enabled ? "Could not turn geofence enforcement on." : "Could not turn geofence enforcement off."));
+  refresh();
+  const changed = !!data && typeof data === "object" && (data as Record<string, unknown>).changed === true;
+  return ok({ changed });
 }

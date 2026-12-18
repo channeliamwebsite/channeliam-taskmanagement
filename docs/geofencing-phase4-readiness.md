@@ -110,7 +110,7 @@ Already verified (production rehearsal, rolled back): passed, outside, remote, h
 3. Trigger on `hr_geofence_policy` blocking `enforcement_enabled = true` unless set through that function (transaction-local flag), so a direct update cannot bypass the preconditions.
 4. Guard on `hr_office_locations`: while enforcement is on, deactivating the last active office is refused (or automatically switches enforcement off, audited). Choose one; recommended: refuse.
 5. `attendance_check_in_with_location`: no logic change needed (`v_refused` already uses the policy). Add the specific `message` per reason for `LOCATION_REFUSED`.
-6. Drop the 1-argument `attendance_check_in(uuid)` (no caller in the app) and update the five existing pgTAP files that call it (attendance_core, attendance_breaks, attendance_geofence_foundation, company_admin, employee_lifecycle).
+6. Drop the 1-argument `attendance_check_in(uuid)` (no caller in the app) and update the six existing pgTAP files that call it (attendance_core, attendance_breaks, attendance_geofence_foundation, attendance_gps_check_in, company_admin, employee_lifecycle). Done in Phase 4 (072).
 7. Optional, decide first: `gps_accuracy_max_m` tuning (e.g. 100 m) based on observation; a holiday/weekly-off rule if check-ins on those days should not be geofenced.
 
 Rollback `072.down.sql`: switch off, drop the function/trigger/guard and columns, restore the lock constraint `NOT VALID` then validate (the row is off), restore the 1-argument function from 071, restore 071's audit list.

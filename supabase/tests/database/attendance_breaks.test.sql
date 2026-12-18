@@ -39,7 +39,7 @@ set local request.jwt.claims to '{"sub":"d3000000-0000-4000-8000-000000000003","
 select is((select count(*)::int from public.hr_settings), 1, 'employees can read the policy');
 select throws_ok($$ select public.attendance_start_break() $$, '23514', 'Check in before starting a break.', 'a break needs a check-in');
 select throws_ok($$ select public.attendance_end_break() $$, '23514', 'You are not on a break.', 'ending a break needs a break');
-select lives_ok($$ select public.attendance_check_in('d4000000-0000-4000-8000-000000000001') $$, 'iv checks in');
+select lives_ok($$ select public.attendance_check_in_with_location('d4000000-0000-4000-8000-000000000001', null, null, null, null) $$, 'iv checks in');
 select lives_ok($$ select public.attendance_start_break() $$, 'iv starts a break');
 select throws_ok($$ select public.attendance_start_break() $$, '23505', 'You are already on a break.', 'a second break while on break is refused');
 select ok((select started_at = now() and ended_at is null from public.attendance_breaks), 'the break start is the database clock');
@@ -66,10 +66,10 @@ select is((select count(*)::int from public.attendance_breaks where ended_at is 
 select is((select details ->> 'ended_by' from public.attendance_audit_log where action = 'BREAK_END' order by id desc limit 1), 'check_out',
   'the audit log says the break was ended by the check-out');
 select is((select string_agg(action, ',' order by id) from public.attendance_audit_log),
-  'CHECK_IN,BREAK_START,BREAK_END,BREAK_START,BREAK_END,BREAK_START,BREAK_END,CHECK_OUT', 'every action is in iv''s audit history, in order');
+  'LOCATION_CHECK_FAILED,CHECK_IN,BREAK_START,BREAK_END,BREAK_START,BREAK_END,BREAK_START,BREAK_END,CHECK_OUT', 'every action is in iv''s audit history, in order');
 select throws_ok($$ select public.attendance_start_break() $$, '23514', null, 'no break after checking out');
-select throws_ok($$ select public.attendance_check_in('d4000000-0000-4000-8000-000000000001') $$,
-  '23505', 'You have already checked out today. Attendance allows one check-in per day.', 'no second check-in the same day');
+select is(public.attendance_check_in_with_location('d4000000-0000-4000-8000-000000000001', null, null, null, null) ->> 'message',
+  'You have already checked out today. Attendance allows one check-in per day.', 'no second check-in the same day');
 reset role;
 set local request.jwt.claims to '';
 

@@ -83,3 +83,56 @@ describe("check-in with location helpers", () => {
     assert.equal(parseCheckInResult(null).ok, false);
   });
 });
+
+import { ENFORCEMENT_WARNING, refusalAdvice, validateEnforcementReason } from "./geofence.ts";
+
+describe("geofence enforcement (072)", () => {
+  it("requires a 5-500 character reason to turn on, none to turn off", () => {
+    assert.equal(validateEnforcementReason(true, "").ok, false);
+    assert.equal(validateEnforcementReason(true, "  abc  ").ok, false);
+    assert.equal(validateEnforcementReason(true, "x".repeat(501)).ok, false);
+    assert.equal(validateEnforcementReason("yes", "Start now").ok, false);
+    assert.deepEqual(validateEnforcementReason(true, "  Office check-in starts "), { ok: true, value: { enabled: true, reason: "Office check-in starts" } });
+    assert.deepEqual(validateEnforcementReason(false, undefined), { ok: true, value: { enabled: false, reason: null } });
+    assert.deepEqual(validateEnforcementReason(false, " Emergency "), { ok: true, value: { enabled: false, reason: "Emergency" } });
+  });
+
+  it("keeps the agreed warning text", () => {
+    assert.equal(
+      ENFORCEMENT_WARNING,
+      "Employees assigned to OFFICE and HYBRID office days must check in within the configured office radius. Remote and approved WFH attendance remain available.",
+    );
+  });
+
+  it("parses a refusal with its figures and no success", () => {
+    const r = parseCheckInResult({
+      ok: false, code: "LOCATION_REFUSED", location_status: "FAILED", reason: "OUTSIDE_RADIUS",
+      distance_m: 1112.4, radius_m: 100, accuracy_m: 15, accuracy_max_m: 50, enforced: true, message: "You are about 1112 m from the office.",
+    });
+    assert.equal(r.ok, false);
+    assert.ok(!r.ok && r.refusal);
+    if (!r.ok && r.refusal) {
+      assert.equal(r.refusal.reason, "OUTSIDE_RADIUS");
+      assert.equal(r.refusal.distanceM, 1112.4);
+      assert.equal(r.refusal.accuracyMaxM, 50);
+    }
+    const other = parseCheckInResult({ ok: false, code: "ALREADY_CHECKED_IN", message: "You are already checked in. Check out first." });
+    assert.ok(!other.ok && other.refusal === undefined);
+  });
+
+  it("explains every refusal reason", () => {
+    const base = { status: null, distanceM: null, radiusM: null, accuracyM: null, accuracyMaxM: 50, message: "m" };
+    assert.match(refusalAdvice({ ...base, reason: "OUTSIDE_RADIUS", distanceM: 240.6, radiusM: 100 }).detail, /about 241 m .* within 100 m/);
+    assert.match(refusalAdvice({ ...base, reason: "ACCURACY_TOO_LOW", accuracyM: 120 }).detail, /about 120 m; 50 m or better/);
+    assert.equal(refusalAdvice({ ...base, reason: "PERMISSION_DENIED" }).title, "Location access is blocked");
+    assert.ok(refusalAdvice({ ...base, reason: "PERMISSION_DENIED" }).steps.some((s) => /Allow/.test(s)));
+    assert.equal(refusalAdvice({ ...base, reason: "POSITION_UNAVAILABLE" }).title, "Your location is unavailable");
+    assert.equal(refusalAdvice({ ...base, reason: "TIMEOUT" }).title, "Your location is unavailable");
+    assert.equal(refusalAdvice({ ...base, reason: "NO_OFFICE_CONFIGURED" }).title, "Office location unavailable");
+    assert.equal(refusalAdvice({ ...base, reason: "SOMETHING_ELSE" }).title, "Your location could not be verified");
+    for (const reason of ["OUTSIDE_RADIUS", "ACCURACY_TOO_LOW", "PERMISSION_DENIED", "NO_LOCATION", "UNSUPPORTED", "NO_OFFICE_CONFIGURED", "X"]) {
+      const a = refusalAdvice({ ...base, reason });
+      assert.ok(!/checked in\b/i.test(a.title) && a.steps.length > 0, reason);
+    }
+  });
+});

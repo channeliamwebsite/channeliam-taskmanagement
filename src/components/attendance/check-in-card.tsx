@@ -1,6 +1,6 @@
 "use client";
 
-import { AlertTriangle, Coffee, Loader2, LogIn, LogOut, MapPin, Play } from "lucide-react";
+import { AlertTriangle, Coffee, Loader2, LogIn, LogOut, MapPin, MapPinOff, Play, RotateCw } from "lucide-react";
 import { useEffect, useState, useTransition } from "react";
 import { toast } from "sonner";
 
@@ -16,7 +16,7 @@ import {
   type AttendanceSession,
   type WorkPolicy,
 } from "@/lib/attendance";
-import { checkInMessage, geoErrorCode, type CheckInLocation, type CheckInRequirement } from "@/lib/hr/geofence";
+import { checkInMessage, geoErrorCode, refusalAdvice, type CheckInLocation, type CheckInRefusal, type CheckInRequirement } from "@/lib/hr/geofence";
 import { cn } from "@/lib/utils";
 
 /**
@@ -55,6 +55,8 @@ export function CheckInCard({
   const [pending, startTransition] = useTransition();
   const [confirm, setConfirm] = useState<"stale" | "checkout" | null>(null);
   const [now, setNow] = useState(() => Date.parse(serverNow));
+  /** The last refused check-in (072): shown until the next attempt. Nothing was created. */
+  const [refusal, setRefusal] = useState<CheckInRefusal | null>(null);
 
   useEffect(() => {
     const offset = Date.parse(serverNow) - Date.now();
@@ -96,15 +98,30 @@ export function CheckInCard({
 
   function doCheckIn() {
     startTransition(async () => {
+      setRefusal(null);
       const location = requirement.locationRequired ? await readLocation() : undefined;
       const result = await checkIn(workspaceId, location);
-      if (!result.ok) toast.error(result.error);
-      else if (result.data.status === "PASSED" || result.data.status === "BYPASSED_REMOTE" || result.data.status === "BYPASSED_WFH") toast.success(checkInMessage(result.data));
-      else toast.warning(checkInMessage(result.data));
+      if (!result.ok) {
+        toast.error(result.error);
+        return;
+      }
+      // Refused by the geofence: no session exists, so no success message.
+      if (!result.data.checkedIn) {
+        setRefusal(result.data.refusal);
+        return;
+      }
+      const data = result.data.result;
+      if (data.status === "PASSED" || data.status === "BYPASSED_REMOTE" || data.status === "BYPASSED_WFH") toast.success(checkInMessage(data));
+      else toast.warning(checkInMessage(data));
     });
   }
 
-  const locationHint = requirement.locationRequired ? "Your location is read once, when you check in." : "No location needed today.";
+  const locationHint = requirement.locationRequired
+    ? requirement.enforced
+      ? `Check in at the office: your location is read once and must be accurate to ${requirement.accuracyMaxM} m.`
+      : "Your location is read once, when you check in."
+    : "No location needed today.";
+  const advice = refusal && !openSession && !checkedOutToday ? refusalAdvice(refusal) : null;
 
   const status = stale
     ? { label: "Missing check-out", tone: "text-amber-700 dark:text-amber-300" }
@@ -185,6 +202,28 @@ export function CheckInCard({
           ) : null}
         </div>
       </div>
+
+      {advice ? (
+        <div className="mt-4 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-950 dark:border-red-500/30 dark:bg-red-500/10 dark:text-red-100" role="alert">
+          <p className="flex items-center gap-2 font-medium">
+            <MapPinOff className="size-4 shrink-0" aria-hidden="true" />
+            Not checked in: {advice.title}
+          </p>
+          <p className="mt-1">{advice.detail}</p>
+          <ul className="mt-2 list-disc space-y-1 pl-5 text-red-900/90 dark:text-red-100/90">
+            {advice.steps.map((step) => (
+              <li key={step}>{step}</li>
+            ))}
+          </ul>
+          <div className="mt-3 flex flex-wrap items-center gap-2">
+            <Button size="sm" variant="outline" disabled={pending} onClick={doCheckIn}>
+              {pending ? spinner : <RotateCw aria-hidden="true" />}
+              Try again
+            </Button>
+            <span className="text-xs text-red-900/80 dark:text-red-100/80">This attempt was recorded; no attendance was created.</span>
+          </div>
+        </div>
+      ) : null}
 
       {stale ? (
         <p className="mt-4 flex items-start gap-2 rounded-lg bg-amber-50 p-3 text-sm text-amber-900 dark:bg-amber-500/10 dark:text-amber-200" role="alert">

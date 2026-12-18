@@ -150,7 +150,7 @@ select is((select count(*)::int from public.workspace_members where user_id = 'c
 -- Super admin: what stays refused
 select throws_ok($$ select public.submit_morning_plan('ca000000-0000-4000-8000-000000000002', 'Plan') $$,
   '42501', null, 'still cannot submit a daily report');
-select throws_ok($$ select public.attendance_check_in('ca000000-0000-4000-8000-000000000002') $$,
+select throws_ok($$ select public.attendance_check_in_with_location('ca000000-0000-4000-8000-000000000002', null, null, null, null) $$,
   '42501', null, 'still cannot check in where they are not a member (024 unchanged)');
 select throws_ok($$
   insert into public.attendance_sessions (workspace_id, user_id, work_date)

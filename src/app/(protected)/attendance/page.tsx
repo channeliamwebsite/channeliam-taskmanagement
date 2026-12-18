@@ -7,6 +7,7 @@ import { CheckInCard } from "@/components/attendance/check-in-card";
 import { ROLE_LABELS } from "@/lib/auth/roles";
 import { monthRange, parseMonth, summarizeDay, weekDates, type DaySummary } from "@/lib/attendance";
 import { getWorkPolicy, listMyAttendance } from "@/lib/data/attendance";
+import { getCheckInRequirement } from "@/lib/data/geofence";
 import { listHolidays, listLeaveForUser } from "@/lib/data/hr";
 import { approvedLeaveByDate, holidaysByDate } from "@/lib/hr/leave";
 import { getMyWorkspaces } from "@/lib/data/workspace";
@@ -30,12 +31,13 @@ export default async function AttendancePage({ searchParams }: PageProps<"/atten
   const from = [first, week[0]!].sort()[0]!;
   const to = [last, week[6]!].sort().at(-1)!;
 
-  const [sessions, workspaces, policy, leave, holidays] = await Promise.all([
+  const [sessions, workspaces, policy, leave, holidays, requirement] = await Promise.all([
     listMyAttendance(session.user.id, from, to),
     getMyWorkspaces(),
     getWorkPolicy(),
     listLeaveForUser(session.user.id, from, to),
     listHolidays(from, to),
+    getCheckInRequirement(workspace.id),
   ]);
   // Approved leave, holidays and weekly offs shape days without attendance (034).
   const context = { leave: approvedLeaveByDate(leave), holidays: holidaysByDate(holidays), weeklyOffDays: policy.weeklyOffDays };
@@ -57,17 +59,25 @@ export default async function AttendancePage({ searchParams }: PageProps<"/atten
 
       <div className="grid grid-cols-[minmax(0,1fr)] gap-4 lg:grid-cols-3">
         <div className="grid min-w-0 gap-4 lg:col-span-2">
-          <CheckInCard
-            workspaceId={workspace.id}
-            workspaceName={workspace.name}
-            timeZone={timeZone}
-            today={today}
-            serverNow={now.toISOString()}
-            todaySessions={todays.sessions}
-            openSession={open}
-            openWorkspaceName={open ? (workspaceNames.get(open.workspaceId) ?? null) : null}
-            policy={policy}
-          />
+          {requirement.canCheckIn ? (
+            <CheckInCard
+              workspaceId={workspace.id}
+              workspaceName={workspace.name}
+              timeZone={timeZone}
+              today={today}
+              serverNow={now.toISOString()}
+              todaySessions={todays.sessions}
+              openSession={open}
+              openWorkspaceName={open ? (workspaceNames.get(open.workspaceId) ?? null) : null}
+              policy={policy}
+              requirement={requirement}
+            />
+          ) : (
+            // Super Admins oversee attendance only; the check-in functions refuse them too (071).
+            <Section title="Today">
+              <p className="text-sm text-muted-foreground">Super Admins oversee attendance and do not check in.</p>
+            </Section>
+          )}
           <Section title="This week">
             <WeekList days={week.map((d) => days.get(d)!)} today={today} timeZone={timeZone} />
           </Section>

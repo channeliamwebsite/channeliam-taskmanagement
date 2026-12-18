@@ -1,7 +1,7 @@
 "use server";
 
 import { refresh } from "@/lib/refresh-all";
-import { validateArrangementInput, validateOfficeInput, validateWfhDayInput, type ArrangementInput, type OfficeInput, type WfhDayInput } from "@/lib/hr/geofence";
+import { validateArrangementInput, validateOfficeInput, validateRemoteWeekdays, validateWfhDayInput, type ArrangementInput, type OfficeInput, type WfhDayInput } from "@/lib/hr/geofence";
 
 import { dbError, fail, getActor, isUuid, ok, type ActionResult } from "./shared";
 
@@ -90,6 +90,19 @@ export async function cancelCompanyWfhDay(id: string): Promise<ActionResult> {
   if (!isUuid(id)) return fail("Invalid day.");
   const { error } = await actor.supabase.rpc("hr_cancel_company_wfh_day", { p_id: id });
   if (error) return fail(dbError(error, "Could not cancel the work-from-home day."));
+  refresh();
+  return ok();
+}
+
+/** Replaces a HYBRID employee's remote weekdays (0 = Sunday); other weekdays are office days. */
+export async function setHybridRemoteDays(userId: string, weekdays: unknown): Promise<ActionResult> {
+  const actor = await superAdmin();
+  if (!actor.ok) return actor;
+  if (!isUuid(userId)) return fail("Invalid employee.");
+  const parsed = validateRemoteWeekdays(weekdays);
+  if (!parsed.ok) return fail(parsed.error);
+  const { error } = await actor.supabase.rpc("hr_set_hybrid_remote_days", { p_user_id: userId, p_weekdays: parsed.value });
+  if (error) return fail(dbError(error, "Could not save the hybrid schedule."));
   refresh();
   return ok();
 }

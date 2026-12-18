@@ -2,22 +2,39 @@
 
 import { refresh } from "@/lib/refresh-all";
 
+import { parseCheckInLocation, parseCheckInResult, type CheckInResult } from "@/lib/hr/geofence";
+
 import { dbError, fail, getActor, isUuid, ok, type ActionResult } from "./shared";
 
 /**
- * Checks the caller in to a workspace they belong to. The time, the local
- * work date and every rule (membership, one open session) come from
- * public.attendance_check_in; nothing time-related is sent from the browser.
+ * Checks the caller in to a workspace they belong to, with what the device
+ * reported about its location (071). The time, the local work date, the work
+ * arrangement, WFH, the distance to the office and every other rule come from
+ * public.attendance_check_in_with_location; the browser sends only the raw
+ * reading (or why there is none), never an "inside the office" answer.
  */
-export async function checkIn(workspaceId: string): Promise<ActionResult> {
+export async function checkIn(workspaceId: string, location?: unknown): Promise<ActionResult<CheckInResult & { ok: true }>> {
   const actor = await getActor();
   if (!actor.ok) return actor;
   if (!isUuid(workspaceId)) return fail("Invalid workspace.");
+  const loc = parseCheckInLocation(location);
 
-  const { error } = await actor.supabase.rpc("attendance_check_in", { p_workspace_id: workspaceId });
+  const { data, error } = await actor.supabase.rpc("attendance_check_in_with_location", {
+    p_workspace_id: workspaceId,
+    p_latitude: loc && "latitude" in loc ? loc.latitude : null,
+    p_longitude: loc && "longitude" in loc ? loc.longitude : null,
+    p_accuracy_m: loc && "accuracyM" in loc ? loc.accuracyM : null,
+    p_location_error: loc && "error" in loc ? loc.error : null,
+  });
   if (error) return fail(dbError(error, "Could not check in. Please try again."));
+  const result = parseCheckInResult(data);
+  if (!result.ok) {
+    // A refused attempt is already recorded by the database; refresh so the page shows its state.
+    refresh();
+    return fail(result.message);
+  }
   refresh();
-  return ok();
+  return ok(result);
 }
 
 /** Starts a break in the caller's open session (database time; one break at a time). */

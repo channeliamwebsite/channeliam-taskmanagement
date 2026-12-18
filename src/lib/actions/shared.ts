@@ -116,6 +116,9 @@ const SAFE_DB_MESSAGES = [
   "That date is a weekly off, so no attendance is needed",
   "There is already a company work-from-home day on that date",
   "Company work-from-home day not found",
+  // GPS check-in (071)
+  "Super Admin oversees attendance and does not check in",
+  "Choose weekdays from Sunday to Saturday",
 ];
 
 /**

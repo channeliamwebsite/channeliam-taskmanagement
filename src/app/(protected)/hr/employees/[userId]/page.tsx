@@ -8,11 +8,13 @@ import { ProfileView } from "@/components/hr/profile-view";
 import { DayTable, LeaveHistoryTable, TotalsGrid } from "@/components/hr/report-views";
 import { ROUTE_ROLES } from "@/lib/auth/roles";
 import { addMonths, formatMonth } from "@/lib/attendance";
-import { BUSINESS_TIMEZONE } from "@/lib/domain";
+import { BUSINESS_TIMEZONE, todayISO } from "@/lib/domain";
 import { buildMonthReport, parseReportMonth } from "@/lib/data/hr-month";
 import { getHrProfile } from "@/lib/data/hr-people";
 import { getClCredits, listLeaveForUser } from "@/lib/data/hr";
 import { ClCreditsTable } from "@/components/hr/cl-credits";
+import { WorkArrangementForm } from "@/components/hr/work-arrangement-form";
+import { listWorkArrangements } from "@/lib/data/geofence";
 import { AccountPanel, EmploymentForm } from "@/components/team/member-controls";
 import { getEmployeeAdmin } from "@/lib/data/employee-admin";
 
@@ -30,12 +32,13 @@ export default async function EmployeeDetailPage({ params, searchParams }: PageP
   const month = parseReportMonth(sp.month);
   const year = Number(month.slice(0, 4));
 
-  const [profile, report, leave, credits, admin] = await Promise.all([
+  const [profile, report, leave, credits, admin, arrangements] = await Promise.all([
     getHrProfile(userId),
     buildMonthReport(month, { userId }),
     listLeaveForUser(userId, `${year}-01-01`, `${year}-12-31`),
     getClCredits(userId),
     getEmployeeAdmin(userId),
+    listWorkArrangements(userId),
   ]);
   if (!profile || !admin) notFound();
   const isSelf = userId === session.user.id;
@@ -60,6 +63,13 @@ export default async function EmployeeDetailPage({ params, searchParams }: PageP
         <div className="grid content-start gap-4">
           <Section title="Employment">
             <EmploymentForm member={admin.member} isSelf={isSelf} managers={admin.managers} departments={admin.departments} />
+          </Section>
+          <Section title="Work arrangement" description="Where this employee may check in once geofencing is switched on.">
+            {admin.member.role === "SUPER_ADMIN" ? (
+              <p className="text-sm text-muted-foreground">Super admins oversee attendance and do not check in, so they have no work arrangement.</p>
+            ) : (
+              <WorkArrangementForm userId={userId} history={arrangements} today={todayISO(new Date(), BUSINESS_TIMEZONE)} />
+            )}
           </Section>
           <Section title="Employee ID">
             <EmployeeIdForm userId={userId} employeeCode={profile.employee.employeeCode} />

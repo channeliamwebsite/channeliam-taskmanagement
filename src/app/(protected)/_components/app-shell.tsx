@@ -132,7 +132,8 @@ export async function AppShell({ children }: { children: ReactNode }) {
         // deliberately two different links to two different pages -- see
         // app-shell redesign notes.
         { href: "/hr/employees", label: "Employee Profile", icon: "employees" },
-        { href: "/hr/holidays", label: "Public Holidays", icon: "holidays" },
+        { href: "/hr/holidays", label: "Holidays & WFH Days", icon: "holidays" },
+        { href: "/hr/attendance-settings", label: "Attendance Settings", icon: "geofence" },
         { href: "/hr/reports", label: "Monthly Reports", icon: "myreports" },
       ],
     },

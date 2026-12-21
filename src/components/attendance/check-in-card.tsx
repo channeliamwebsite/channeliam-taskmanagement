@@ -36,6 +36,7 @@ export function CheckInCard({
   openWorkspaceName,
   policy,
   requirement,
+  compact = false,
 }: {
   workspaceId: string;
   workspaceName: string;
@@ -51,6 +52,8 @@ export function CheckInCard({
   policy: WorkPolicy;
   /** What today's check-in needs (071); the server decides again at check-in. */
   requirement: Extract<CheckInRequirement, { canCheckIn: true }>;
+  /** Homepage quick access: smaller timer, only the key times. */
+  compact?: boolean;
 }) {
   const [pending, startTransition] = useTransition();
   const [confirm, setConfirm] = useState<"stale" | "checkout" | null>(null);
@@ -136,7 +139,7 @@ export function CheckInCard({
   const spinner = <Loader2 className="animate-spin" aria-hidden="true" />;
 
   return (
-    <section className="rounded-xl border bg-card p-4 sm:p-5" aria-labelledby="attendance-status">
+    <section className={cn("rounded-xl border bg-card", compact ? "p-4" : "p-4 sm:p-5")} aria-labelledby="attendance-status">
       <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
         <div className="min-w-0">
           <p id="attendance-status" className={cn("text-sm font-medium", status.tone)} aria-live="polite">
@@ -144,7 +147,7 @@ export function CheckInCard({
             {onBreak && runningBreak ? <span className="text-muted-foreground"> · since {formatTime(runningBreak.startedAt, timeZone)}</span> : null}
             {openSession && !stale && !onBreak ? <span className="text-muted-foreground"> · since {formatTime(openSession.checkInAt, timeZone)}</span> : null}
           </p>
-          <p className="mt-1 font-mono text-3xl font-semibold tabular-nums tracking-tight sm:text-4xl" aria-live="off">
+          <p className={cn("mt-1 font-mono font-semibold tabular-nums tracking-tight", compact ? "text-2xl" : "text-3xl sm:text-4xl")} aria-live="off">
             {formatDuration(work.netMinutes)}
           </p>
           <p className="mt-1 text-xs text-muted-foreground">
@@ -235,7 +238,7 @@ export function CheckInCard({
         </p>
       ) : null}
 
-      <dl className="mt-4 grid grid-cols-2 gap-3 border-t pt-4 text-sm sm:grid-cols-5">
+      <dl className={cn("mt-4 grid gap-3 border-t pt-4 text-sm", compact ? "grid-cols-3" : "grid-cols-2 sm:grid-cols-5")}>
         <div>
           <dt className="text-xs text-muted-foreground">Check-in</dt>
           <dd className="font-medium tabular-nums">{formatTime(firstIn, timeZone)}</dd>
@@ -254,11 +257,11 @@ export function CheckInCard({
             <dd className="text-xs text-amber-700 dark:text-amber-300">{formatDuration(work.excessBreakMinutes)} over</dd>
           ) : null}
         </div>
-        <div>
+        <div className={compact ? "hidden" : undefined}>
           <dt className="text-xs text-muted-foreground">Total elapsed</dt>
           <dd className="font-medium tabular-nums">{formatDuration(work.elapsedMinutes)}</dd>
         </div>
-        <div>
+        <div className={compact ? "hidden" : undefined}>
           <dt className="text-xs text-muted-foreground">Remaining</dt>
           <dd className="font-medium tabular-nums">{work.remainingMinutes ? formatDuration(work.remainingMinutes) : "Done"}</dd>
         </div>

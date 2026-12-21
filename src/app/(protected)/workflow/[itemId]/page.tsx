@@ -109,6 +109,16 @@ export default async function WorkItemPage({ params, searchParams }: PageProps<"
         </Link>
       </PageHeader>
 
+      <ol className="mb-4 flex flex-wrap items-center gap-1.5 text-sm" aria-label="Workflow progress">
+        {steps.map((p, i) => (
+          <li key={p.key} className="flex items-center gap-1.5">
+            <span className={`rounded-full px-2.5 py-1 font-medium ${p.state === "done" ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300" : p.state === "active" ? "bg-primary/15 text-primary" : "bg-muted text-muted-foreground"}`}>
+              {p.state === "done" ? "✓ " : ""}{p.label}
+            </span>
+            {i < steps.length - 1 ? <ChevronRight className="size-4 text-muted-foreground" aria-hidden="true" /> : null}
+          </li>
+        ))}
+      </ol>
       <div className="mb-6 grid grid-cols-2 gap-3 md:grid-cols-4">
         <StatCard label="Production" value={formatDuration(phases.productionMs)} icon={Layers} hint="Received → last stage approved" />
         <StatCard label="Publishing" value={formatDuration(phases.publishingMs)} icon={Send} hint="Approved → last required post live" />
@@ -117,17 +127,7 @@ export default async function WorkItemPage({ params, searchParams }: PageProps<"
       </div>
 
       <div className="grid gap-6">
-        <Section title="Overview & brief" icon={FileText} description="One shared workspace: everyone on this item sees the same brief, materials and approved work.">
-          <ol className="mb-4 flex flex-wrap items-center gap-1.5 text-sm" aria-label="Workflow progress">
-            {steps.map((p, i) => (
-              <li key={p.key} className="flex items-center gap-1.5">
-                <span className={`rounded-full px-2.5 py-1 font-medium ${p.state === "done" ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300" : p.state === "active" ? "bg-primary/15 text-primary" : "bg-muted text-muted-foreground"}`}>
-                  {p.state === "done" ? "✓ " : ""}{p.label}
-                </span>
-                {i < steps.length - 1 ? <ChevronRight className="size-4 text-muted-foreground" aria-hidden="true" /> : null}
-              </li>
-            ))}
-          </ol>
+        <Section title="Overview & brief" icon={FileText} description="Shared with everyone on this item.">
           {item.description ? (
             <p className="text-sm whitespace-pre-wrap break-words">{item.description}</p>
           ) : (
@@ -138,13 +138,13 @@ export default async function WorkItemPage({ params, searchParams }: PageProps<"
         <Section
           title={`Reference materials${files.references.length ? ` (${files.references.length})` : ""}`}
           icon={Paperclip}
-          description={`Briefing images and links from the coordinator for everyone on this item. Reference images are available for ${retentionHours()} hours; links stay.`}
+          description={`Images are available for ${retentionHours()} hours; links stay.`}
           action={manage && !closed ? <AddReferenceButton itemId={item.id} retentionHours={retentionHours()} defaultOpen={openReferences} /> : null}
         >
           <AttachmentGrid items={files.references} empty="No reference materials yet." />
         </Section>
 
-        <Section title="Stage assignments and progress" icon={Layers} description="Each stage has one accountable owner. Approval delay is shown separately and never counted against the owner.">
+        <Section title="Stage assignments and progress" icon={Layers} description="One owner per stage. Approval delay is not counted against the owner.">
           {production.length === 0 ? (
             <p className="text-sm text-muted-foreground">No production stages.</p>
           ) : (
@@ -155,10 +155,10 @@ export default async function WorkItemPage({ params, searchParams }: PageProps<"
                     <th className="px-4 py-2 font-medium sm:px-5">Stage</th>
                     <th className="px-3 py-2 font-medium">Owner</th>
                     <th className="px-3 py-2 font-medium">Status</th>
-                    <th className="px-3 py-2 text-right font-medium">Waiting</th>
-                    <th className="px-3 py-2 text-right font-medium">Working</th>
+                    <th className="hidden px-3 py-2 text-right font-medium md:table-cell">Waiting</th>
+                    <th className="hidden px-3 py-2 text-right font-medium md:table-cell">Working</th>
                     <th className="px-3 py-2 text-right font-medium">Revisions</th>
-                    <th className="px-3 py-2 text-right font-medium">Approval delay</th>
+                    <th className="hidden px-3 py-2 text-right font-medium md:table-cell">Approval delay</th>
                     <th className="px-4 py-2 sm:px-5"><span className="sr-only">Actions</span></th>
                   </tr>
                 </thead>
@@ -175,10 +175,10 @@ export default async function WorkItemPage({ params, searchParams }: PageProps<"
                         <td className="px-3 py-2.5">
                           {s.changesRequested ? <Badge variant="warning">Changes requested</Badge> : <StatusBadge status={s.status} />}
                         </td>
-                        <td className="px-3 py-2.5 text-right tabular-nums">{formatDuration(m.waitingMs)}</td>
-                        <td className="px-3 py-2.5 text-right tabular-nums">{formatDuration(m.productionMs + m.revisionMs)}</td>
+                        <td className="hidden px-3 py-2.5 text-right tabular-nums md:table-cell">{formatDuration(m.waitingMs)}</td>
+                        <td className="hidden px-3 py-2.5 text-right tabular-nums md:table-cell">{formatDuration(m.productionMs + m.revisionMs)}</td>
                         <td className="px-3 py-2.5 text-right tabular-nums">{m.revisions || "—"}</td>
-                        <td className="px-3 py-2.5 text-right tabular-nums">{formatDuration(m.approvalMs)}</td>
+                        <td className="hidden px-3 py-2.5 text-right tabular-nums md:table-cell">{formatDuration(m.approvalMs)}</td>
                         <td className="px-4 py-2.5 text-right sm:px-5">
                           {readOnly ? null : approvable.has(s.id) ? (
                             <StageReviewActions stageId={s.id} />
@@ -196,7 +196,7 @@ export default async function WorkItemPage({ params, searchParams }: PageProps<"
         </Section>
 
         {writingStages.length ? (
-          <Section title="Writing" icon={PenLine} description="Headlines, captions and copy. Once approved, the writing is available here to the creative and posting team.">
+          <Section title="Writing" icon={PenLine} description="Headline, caption and copy. Approved writing is shared with creative and posting.">
             <div className="grid gap-4">
               {writingStages.map((s) => {
                 const draft = lastWriting(s.id);
@@ -218,7 +218,7 @@ export default async function WorkItemPage({ params, searchParams }: PageProps<"
         ) : null}
 
         {creativeStages.length ? (
-          <Section title="Creative" icon={Palette} description="Final images, videos and design links. Approved creative is kept and shared with the posting team.">
+          <Section title="Creative" icon={Palette} description="Images, videos and design links. Approved creative is kept and shared with posting.">
             <div className="grid gap-4">
               {approvedWriting.length ? (
                 <details className="rounded-lg border border-border/70 p-3">
@@ -248,7 +248,7 @@ export default async function WorkItemPage({ params, searchParams }: PageProps<"
         <Section
           title="Posting"
           icon={Send}
-          description="One posting stage for every selected platform. Each platform is still published and verified separately; the item completes when every required platform is verified by someone other than its publisher."
+          description="Each platform is published and verified separately; the item completes when every required platform is verified."
           action={
             <span className="flex flex-wrap gap-1.5">
               {planOpen ? <AddPublicationButton itemId={item.id} available={unplanned} members={members} /> : null}
@@ -324,7 +324,7 @@ export default async function WorkItemPage({ params, searchParams }: PageProps<"
           )}
         </Section>
 
-        <Section title="Activity & revision history" icon={History} description="Every submission and revision with its writing and files, the reviewer's requested changes and approvals, newest first. Expired files keep their record.">
+        <Section title="Activity & revision history" icon={History} description="Every submission, requested change and approval, newest first.">
           <SubmissionTimeline stages={files.stages} />
         </Section>
 

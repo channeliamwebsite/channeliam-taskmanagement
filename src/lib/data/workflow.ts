@@ -417,7 +417,7 @@ export async function loadTurnaround(from: string, to: string): Promise<Turnarou
 
 export type MyStage = {
   id: string; title: string; status: TaskStatus; stageKind: StageKind; dueDate: string | null; createdAt: string;
-  parentTitle: string | null; clientName: string | null; publication: { id: string; destination: Destination; scheduledAt: string | null; publishedAt: string | null } | null;
+  parentTitle: string | null; parentBrief: string | null; references: number; clientName: string | null; publication: { id: string; destination: Destination; scheduledAt: string | null; publishedAt: string | null } | null;
 };
 
 /** Stages and publishing tasks owned by this user, across every client (open + last 7 days). */
@@ -440,8 +440,9 @@ export async function listMyStages(userId: string): Promise<MyStage[]> {
   }
   type Row = { id: string; title: string; status: TaskStatus; stage_kind: StageKind; due_date: string | null; created_at: string; parent_task_id: string | null; project: ItemRow["project"] };
   const rows = (data ?? []) as unknown as Row[];
-  const [parents, pubs] = await Promise.all([
-    inChunks<{ id: string; title: string }>(rows.map((r) => r.parent_task_id!).filter(Boolean), (part) => supabase.from("tasks").select("id, title").in("id", part), "parent titles"),
+  const [parents, refs, pubs] = await Promise.all([
+    inChunks<{ id: string; title: string; description: string | null }>(rows.map((r) => r.parent_task_id!).filter(Boolean), (part) => supabase.from("tasks").select("id, title, description").in("id", part), "parent titles"),
+    inChunks<{ task_id: string }>(rows.map((r) => r.parent_task_id!).filter(Boolean), (part) => supabase.from("task_attachments").select("task_id").in("task_id", part).neq("kind", "FILE"), "reference counts"),
     inChunks<{ id: string; task_id: string; destination: Destination; scheduled_at: string | null; published_at: string | null }>(
       rows.filter((r) => r.stage_kind === "PUBLISHING").map((r) => r.id),
       (part) => supabase.from("task_publications").select("id, task_id, destination, scheduled_at, published_at").in("task_id", part),
@@ -449,12 +450,17 @@ export async function listMyStages(userId: string): Promise<MyStage[]> {
     ),
   ]);
   const titleOf = new Map(parents.map((p) => [p.id, p.title]));
+  const briefOf = new Map(parents.map((p) => [p.id, p.description]));
+  const refCount = new Map<string, number>();
+  for (const r of refs) refCount.set(r.task_id, (refCount.get(r.task_id) ?? 0) + 1);
   const pubOf = new Map(pubs.map((p) => [p.task_id, p]));
   return rows.map((r) => {
     const p = pubOf.get(r.id);
     return {
       id: r.id, title: r.title, status: r.status, stageKind: r.stage_kind, dueDate: r.due_date, createdAt: r.created_at,
       parentTitle: r.parent_task_id ? titleOf.get(r.parent_task_id) ?? null : null,
+      parentBrief: r.parent_task_id ? briefOf.get(r.parent_task_id) ?? null : null,
+      references: r.parent_task_id ? refCount.get(r.parent_task_id) ?? 0 : 0,
       clientName: r.project?.client?.name ?? r.project?.client_name ?? null,
       publication: p ? { id: p.id, destination: p.destination, scheduledAt: p.scheduled_at, publishedAt: p.published_at } : null,
     };

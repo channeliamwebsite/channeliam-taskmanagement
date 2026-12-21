@@ -6,11 +6,19 @@ select * from no_plan();
 
 -- Fixtures: ad ADMIN (creates items), de INDIVIDUAL stage owner, xx INDIVIDUAL
 -- in another workspace (no access), om OPERATIONAL_MANAGER.
-insert into auth.users (id, email, raw_user_meta_data) values
-  ('f1000000-0000-4000-8000-000000000001', 'ad@va.test', '{"full_name":"AD"}'),
-  ('f1000000-0000-4000-8000-000000000002', 'de@va.test', '{"full_name":"DE"}'),
-  ('f1000000-0000-4000-8000-000000000003', 'xx@va.test', '{"full_name":"XX"}'),
-  ('f1000000-0000-4000-8000-000000000004', 'om@va.test', '{"full_name":"OM"}');
+-- Test users must not consume real employee codes: sequences are not rolled
+-- back (running this on production would burn codes). Inside this rolled-back
+-- transaction the column default picks an unused IM9xx code instead.
+create function pg_temp.rehearsal_code() returns text language sql volatile as $$
+  select 'IM' || lpad(n::text, 3, '0') from generate_series(999, 100, -1) n
+  where not exists (select 1 from public.hr_employee_profiles p where p.employee_code = 'IM' || lpad(n::text, 3, '0'))
+  limit 1
+$$;
+alter table public.hr_employee_profiles alter column employee_code set default pg_temp.rehearsal_code();
+insert into auth.users (id, email, raw_user_meta_data) values ('f1000000-0000-4000-8000-000000000001', 'ad@va.test', '{"full_name":"AD"}');
+insert into auth.users (id, email, raw_user_meta_data) values ('f1000000-0000-4000-8000-000000000002', 'de@va.test', '{"full_name":"DE"}');
+insert into auth.users (id, email, raw_user_meta_data) values ('f1000000-0000-4000-8000-000000000003', 'xx@va.test', '{"full_name":"XX"}');
+insert into auth.users (id, email, raw_user_meta_data) values ('f1000000-0000-4000-8000-000000000004', 'om@va.test', '{"full_name":"OM"}');
 update public.profiles set role = 'ADMIN' where id = 'f1000000-0000-4000-8000-000000000001';
 update public.profiles set role = 'OPERATIONAL_MANAGER' where id = 'f1000000-0000-4000-8000-000000000004';
 insert into public.workspaces (id, name, created_by) values
@@ -88,6 +96,16 @@ set local request.jwt.claims to '{"sub":"f1000000-0000-4000-8000-000000000001","
 select is((select count(*)::int from public.task_attachments where kind in ('IMAGE', 'LINK')), 2, 'admin sees the submission');
 set local request.jwt.claims to '{"sub":"f1000000-0000-4000-8000-000000000004","role":"authenticated"}';
 select is((select count(*)::int from public.task_attachments where kind in ('IMAGE', 'LINK')), 2, 'operational manager sees the submission');
+
+-- Reference materials live on the work item: coordinators add, stage owners read.
+set local request.jwt.claims to '{"sub":"f1000000-0000-4000-8000-000000000001","role":"authenticated"}';
+select is((select public.add_verification_attachments((select v from ids where k = 'item'), gen_random_uuid(),
+  '[{"kind":"LINK","url":"https://brief.example.com/ref","name":"Brief"}]'::jsonb)), 1, 'admin adds a reference link to the item');
+set local request.jwt.claims to '{"sub":"f1000000-0000-4000-8000-000000000002","role":"authenticated"}';
+select throws_ok(format($$ select public.add_verification_attachments(%L, gen_random_uuid(), '[{"kind":"LINK","url":"https://a.com"}]') $$,
+  (select v from ids where k = 'item')), '42501', null, 'a stage owner cannot add reference materials');
+select is((select count(*)::int from public.task_attachments where task_id = (select v from ids where k = 'item')), 1,
+  'the stage owner can read the item references');
 reset role;
 
 -- ---------------------------------------------------------------------------

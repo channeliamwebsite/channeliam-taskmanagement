@@ -25,6 +25,8 @@ select 'tasks ' || (select count(*) || ':' || coalesce(md5(string_agg(id::text |
     || ' | objects ' || (select count(*) from storage.objects)
     || ' | users ' || (select count(*) from auth.users)
     || ' | pgtap ' || (select count(*) from pg_extension where extname = 'pgtap')
+    || ' | code seq ' || (select last_value from public.hr_employee_code_seq)
+    || ' | code default ' || (select pg_get_expr(d.adbin, d.adrelid) from pg_attrdef d join pg_attribute a on a.attrelid = d.adrelid and a.attnum = d.adnum where d.adrelid = 'public.hr_employee_profiles'::regclass and a.attname = 'employee_code')
 '@
 
 foreach ($k in @("PGPASSWORD", "PGHOST", "PGUSER", "PGPORT", "PGDATABASE", "PGSERVICE", "PGOPTIONS")) { Remove-Item "Env:$k" -ErrorAction SilentlyContinue }

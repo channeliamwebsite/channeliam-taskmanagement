@@ -7,10 +7,10 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { getAttachmentUrl } from "@/lib/actions/verification";
-import type { VerificationAttachment } from "@/lib/data/verification";
+import type { StageAttachments, TimelineEntry, VerificationAttachment } from "@/lib/data/verification";
 import { formatBytes } from "@/lib/verification-attachments";
 
-const when = (iso: string) => new Date(iso).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
+const when = (iso: string) => new Date(iso).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit", timeZone: "Asia/Kolkata" });
 
 function ImageCard({ a }: { a: VerificationAttachment }) {
   const [preview, setPreview] = useState<string | null>(null);
@@ -45,6 +45,8 @@ function ImageCard({ a }: { a: VerificationAttachment }) {
       <span className="truncate text-sm font-medium" title={a.name}>{a.name}</span>
       {a.description ? <span className="text-xs">{a.description}</span> : null}
       <span className="text-xs text-muted-foreground">
+        {a.uploadedByName ?? "—"} · {when(a.createdAt)}
+        <br />
         {formatBytes(a.sizeBytes)}{a.expiresAt ? ` · Available until ${when(a.expiresAt)}` : ""}
       </span>
       <Button size="sm" variant="outline" className="h-7" disabled={pending} onClick={() => fetchUrl(true)}>
@@ -64,47 +66,75 @@ function ImageCard({ a }: { a: VerificationAttachment }) {
   );
 }
 
-/** Submitted images and links grouped by submission, newest first. */
-export function VerificationAttachments({ attachments, stageTitles }: { attachments: VerificationAttachment[]; stageTitles: Record<string, string> }) {
-  if (!attachments.length) return <p className="text-sm text-muted-foreground">No files or links have been submitted for verification yet.</p>;
-  const groups = new Map<string, VerificationAttachment[]>();
-  for (const a of attachments) {
-    const key = `${a.taskId}:${a.submissionId ?? a.id}`;
-    groups.set(key, [...(groups.get(key) ?? []), a]);
-  }
+/** Image cards and links of one batch. */
+export function AttachmentGrid({ items, empty }: { items: VerificationAttachment[]; empty?: string }) {
+  if (!items.length) return empty ? <p className="text-sm text-muted-foreground">{empty}</p> : null;
+  const images = items.filter((a) => a.kind === "IMAGE");
+  const links = items.filter((a) => a.kind === "LINK");
   return (
-    <div className="grid gap-5">
-      {[...groups.values()].map((items) => {
-        const first = items[0];
-        const images = items.filter((a) => a.kind === "IMAGE");
-        const links = items.filter((a) => a.kind === "LINK");
-        return (
-          <div key={`${first.taskId}:${first.submissionId ?? first.id}`} className="grid gap-2">
-            <p className="text-xs text-muted-foreground">
-              <span className="font-medium text-foreground">{stageTitles[first.taskId] ?? "Stage"}</span> · submitted by {first.uploadedByName ?? "—"} · {when(first.createdAt)}
-            </p>
-            {images.length ? (
-              <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
-                {images.map((a) => (
-                  <ImageCard key={a.id} a={a} />
-                ))}
-              </div>
+    <div className="grid gap-3">
+      {images.length ? (
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
+          {images.map((a) => (
+            <ImageCard key={a.id} a={a} />
+          ))}
+        </div>
+      ) : null}
+      {links.length ? (
+        <ul className="grid gap-1.5">
+          {links.map((a) => (
+            <li key={a.id} className="rounded-lg border border-border/70 px-3 py-2 text-sm">
+              <a href={a.url ?? undefined} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1.5 font-medium text-primary hover:underline">
+                <ExternalLink className="size-3.5" aria-hidden="true" /> {a.name}
+              </a>
+              {a.description ? <span className="block text-xs text-muted-foreground">{a.description}</span> : null}
+              <span className="block text-xs text-muted-foreground">{a.uploadedByName ?? "—"} · {when(a.createdAt)}</span>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+    </div>
+  );
+}
+
+const ENTRY_STYLE: Record<TimelineEntry["type"], { label: string; dot: string }> = {
+  SUBMITTED: { label: "Submitted for review", dot: "bg-primary" },
+  SHARED: { label: "Files shared", dot: "bg-muted-foreground" },
+  CHANGES: { label: "Changes requested", dot: "bg-amber-500" },
+  APPROVED: { label: "Approved", dot: "bg-emerald-500" },
+};
+
+/** Employee submissions: per stage, newest first: submissions with files, send-backs with feedback, approval. */
+export function SubmissionTimeline({ stages, showTitles = true }: { stages: StageAttachments[]; showTitles?: boolean }) {
+  if (!stages.some((s) => s.entries.length)) return <p className="text-sm text-muted-foreground">Nothing has been submitted for verification yet.</p>;
+  return (
+    <div className="grid gap-6">
+      {stages
+        .filter((s) => s.entries.length)
+        .map((s) => (
+          <div key={s.id} className="grid gap-3">
+            {showTitles ? (
+              <p className="text-sm font-medium">
+                {s.title} <span className="font-normal text-muted-foreground">· {s.ownerName ?? "Unassigned"}</span>
+              </p>
             ) : null}
-            {links.length ? (
-              <ul className="grid gap-1">
-                {links.map((a) => (
-                  <li key={a.id} className="text-sm">
-                    <a href={a.url ?? undefined} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-primary hover:underline">
-                      <ExternalLink className="size-3.5" aria-hidden="true" /> {a.name}
-                    </a>
-                    {a.description ? <span className="text-muted-foreground"> — {a.description}</span> : null}
-                  </li>
-                ))}
-              </ul>
-            ) : null}
+            <ol className="grid gap-4 border-l border-border pl-4">
+              {s.entries.map((e, i) => (
+                <li key={`${e.type}-${e.at}-${i}`} className="relative grid gap-2">
+                  <span className={`absolute top-1.5 -left-[21px] size-2.5 rounded-full ring-2 ring-background ${ENTRY_STYLE[e.type].dot}`} aria-hidden="true" />
+                  <p className="text-xs text-muted-foreground">
+                    <span className="font-medium text-foreground">{e.type === "SUBMITTED" ? `Submission ${e.round}` : ENTRY_STYLE[e.type].label}</span>
+                    {e.type === "CHANGES" && e.by ? ` by ${e.by}` : ""} · {when(e.at)}
+                  </p>
+                  {e.type === "CHANGES" && e.feedback ? (
+                    <blockquote className="rounded-lg border-l-2 border-amber-500 bg-amber-500/5 px-3 py-2 text-sm whitespace-pre-wrap">{e.feedback}</blockquote>
+                  ) : null}
+                  {e.type === "SUBMITTED" || e.type === "SHARED" ? <AttachmentGrid items={e.attachments} empty={e.type === "SUBMITTED" ? "No files attached to this submission." : undefined} /> : null}
+                </li>
+              ))}
+            </ol>
           </div>
-        );
-      })}
+        ))}
     </div>
   );
 }

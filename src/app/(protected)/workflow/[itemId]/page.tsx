@@ -1,4 +1,4 @@
-import { Clock, Layers, Paperclip, Send } from "lucide-react";
+import { Clock, FileText, Layers, Paperclip, Send } from "lucide-react";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
@@ -9,11 +9,12 @@ import { StatCard } from "@/components/dashboard/widgets";
 import { Badge } from "@/components/ui/badge";
 import { PlatformLabel } from "@/components/workflow/platform-icon";
 import { AddPublicationButton, EditPublicationButton } from "@/components/workflow/publication-plan";
-import { VerificationAttachments } from "@/components/workflow/verification-attachments";
+import { AttachmentGrid, SubmissionTimeline } from "@/components/workflow/verification-attachments";
+import { AddReferenceButton } from "@/components/workflow/verification-submit";
 import { WorkItemManage } from "@/components/workflow/work-item-manage";
 import { HandoverButton, MarkPublishedButton, StageOwnerActions, StageReviewActions, VerifyButton } from "@/components/workflow/workflow-actions";
 import { getTask } from "@/lib/data/tasks";
-import { listVerificationAttachments } from "@/lib/data/verification";
+import { loadWorkflowAttachments } from "@/lib/data/verification";
 import { retentionHours } from "@/lib/verification-attachments";
 import { getWorkItem } from "@/lib/data/workflow";
 import { formatDate, formatDateTime } from "@/lib/domain";
@@ -25,8 +26,9 @@ import { PipelineBadge, canCoordinate, loadFormOptions, pubState } from "../_sha
 export const metadata: Metadata = { title: "Workflow item" };
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-export default async function WorkItemPage({ params }: PageProps<"/workflow/[itemId]">) {
+export default async function WorkItemPage({ params, searchParams }: PageProps<"/workflow/[itemId]">) {
   const { itemId } = await params;
+  const openReferences = (await searchParams).references === "1";
   if (!UUID.test(itemId)) notFound();
   const { session } = await getPageContext();
   const found = await getWorkItem(itemId);
@@ -56,9 +58,10 @@ export default async function WorkItemPage({ params }: PageProps<"/workflow/[ite
   const planOpen = !readOnly && coordinator && item.status !== "COMPLETED" && item.status !== "CANCELLED";
   const members = planOpen ? (await loadFormOptions()).members : [];
   const unplanned = DESTINATIONS.filter((d) => !item.publications.some((p) => p.destination === d));
-  const attachments = await listVerificationAttachments(production.map((s) => s.id));
+  const files = await loadWorkflowAttachments(item.id, production.map((s) => ({ id: s.id, title: s.title, ownerName: s.ownerName })));
+  const submitted = files.stages.some((s) => s.entries.some((e) => e.type !== "APPROVED"));
   // Delete only before any work (073 guard re-checks comments/attachments too); otherwise cancel.
-  const hasHistory = production.some((s) => s.status !== "TODO" || s.revisions > 0) || item.publications.some((p) => p.publishedAt) || attachments.length > 0;
+  const hasHistory = production.some((s) => s.status !== "TODO" || s.revisions > 0) || item.publications.some((p) => p.publishedAt) || files.references.length > 0 || submitted;
   const manage = !readOnly && coordinator;
   const closed = item.status === "COMPLETED" || item.status === "CANCELLED";
   const pendingHandover = item.publications.some((p) => !p.taskId) && item.status !== "COMPLETED" && item.status !== "CANCELLED";
@@ -96,6 +99,23 @@ export default async function WorkItemPage({ params }: PageProps<"/workflow/[ite
       </div>
 
       <div className="grid gap-6">
+        <Section title="Work brief" icon={FileText} description="The complete task description and instructions, visible to everyone working on this item.">
+          {item.description ? (
+            <p className="text-sm whitespace-pre-wrap break-words">{item.description}</p>
+          ) : (
+            <p className="text-sm text-muted-foreground">No brief written yet.</p>
+          )}
+        </Section>
+
+        <Section
+          title={`Reference materials${files.references.length ? ` (${files.references.length})` : ""}`}
+          icon={Paperclip}
+          description={`Briefing images and links from the coordinator for every stage owner. Images expire after ${retentionHours()} hours.`}
+          action={manage && !closed ? <AddReferenceButton itemId={item.id} retentionHours={retentionHours()} defaultOpen={openReferences} /> : null}
+        >
+          <AttachmentGrid items={files.references} empty="No reference materials yet." />
+        </Section>
+
         <Section title={`Stages (${production.length})`} icon={Layers} description="Parallel stages; each has one accountable owner. Approval delay is shown separately and never counted against the owner.">
           {production.length === 0 ? (
             <p className="text-sm text-muted-foreground">No production stages.</p>
@@ -135,7 +155,7 @@ export default async function WorkItemPage({ params }: PageProps<"/workflow/[ite
                           {readOnly ? null : approvable.has(s.id) ? (
                             <StageReviewActions stageId={s.id} />
                           ) : s.ownerId === me ? (
-                            <StageOwnerActions stageId={s.id} status={s.status} retentionHours={retentionHours()} />
+                            <StageOwnerActions stageId={s.id} status={s.status} retentionHours={retentionHours()} revision={s.changesRequested} />
                           ) : null}
                         </td>
                       </tr>
@@ -147,14 +167,14 @@ export default async function WorkItemPage({ params }: PageProps<"/workflow/[ite
           )}
         </Section>
 
-        <Section title="Verification files" icon={Paperclip} description="Images and links sent with each verification request. Images are deleted automatically after they expire; the record stays.">
-          <VerificationAttachments attachments={attachments} stageTitles={Object.fromEntries(production.map((s) => [s.id, s.title]))} />
+        <Section title="Employee submissions and review feedback" icon={Send} description="Each submission and revision with its files, the reviewer's requested changes and approval, newest first. Expired images keep their record.">
+          <SubmissionTimeline stages={files.stages} />
         </Section>
 
         <Section
-          title={`Publishing (${item.publications.length})`}
+          title="Posting"
           icon={Send}
-          description="Each destination is a separate, accountable publishing task. The item completes only when every required destination is verified by someone other than its publisher."
+          description="One posting stage for every selected platform. Each platform is still published and verified separately; the item completes when every required platform is verified by someone other than its publisher."
           action={
             <span className="flex flex-wrap gap-1.5">
               {planOpen ? <AddPublicationButton itemId={item.id} available={unplanned} members={members} /> : null}
@@ -163,8 +183,25 @@ export default async function WorkItemPage({ params }: PageProps<"/workflow/[ite
           }
         >
           {item.publications.length === 0 ? (
-            <p className="text-sm text-muted-foreground">No publishing destinations.</p>
+            <p className="text-sm text-muted-foreground">No platforms selected for posting.</p>
           ) : (
+            <>
+            <div className="mb-3 grid gap-2 rounded-lg border border-border/70 bg-surface/50 p-3">
+              <div className="flex flex-wrap items-center gap-2 text-sm">
+                <span className="font-medium">Posting</span>
+                <span className="text-muted-foreground">
+                  · {item.publications.length === DESTINATIONS.length ? "All platforms" : `${item.publications.length} platform${item.publications.length === 1 ? "" : "s"}`}
+                  {` · ${item.publications.filter((p) => p.verifiedAt).length}/${item.publications.length} verified`}
+                </span>
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {item.publications.map((p) => (
+                  <Badge key={p.id} variant={pubState(p).tone} className="gap-1">
+                    <PlatformLabel destination={p.destination} /> · {pubState(p).label}
+                  </Badge>
+                ))}
+              </div>
+            </div>
             <ul className="-my-2 divide-y divide-border/70">
               {item.publications.map((p) => {
                 const st = pubState(p);
@@ -200,14 +237,10 @@ export default async function WorkItemPage({ params }: PageProps<"/workflow/[ite
                 );
               })}
             </ul>
+            </>
           )}
         </Section>
 
-        {item.description ? (
-          <Section title="Brief">
-            <p className="text-sm whitespace-pre-wrap">{item.description}</p>
-          </Section>
-        ) : null}
         <p className="text-xs text-muted-foreground">
           Status <StatusBadge status={item.status} /> · <Link href={`/tasks/${item.id}`} className="hover:underline">open as a task (comments, files, timer)</Link>
         </p>

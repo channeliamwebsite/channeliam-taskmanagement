@@ -59,7 +59,7 @@ export function pubState(p: WorkItem["publications"][number]) {
 }
 
 /** Compact row used on every department list. */
-export function WorkItemRow({ item }: { item: WorkItem }) {
+export function WorkItemRow({ item, references = 0, submissions = 0 }: { item: WorkItem; references?: number; submissions?: number }) {
   const required = item.publications.filter((p) => p.isRequired);
   const verified = required.filter((p) => p.verifiedAt).length;
   return (
@@ -75,6 +75,13 @@ export function WorkItemRow({ item }: { item: WorkItem }) {
           <span className="font-medium">{item.title}</span>
           <PipelineBadge stage={item.pipeline} />
         </span>
+        {item.description ? <span className="line-clamp-2 text-sm text-muted-foreground whitespace-pre-line">{item.description}</span> : null}
+        {references || submissions ? (
+          <span className="flex flex-wrap gap-1.5">
+            {references ? <Badge variant="info">{references} reference{references === 1 ? "" : "s"}</Badge> : null}
+            {submissions ? <Badge variant="neutral">{submissions} submitted file{submissions === 1 ? "" : "s"}</Badge> : null}
+          </span>
+        ) : null}
         <span className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
           {item.stages.filter((s) => s.stageKind !== "PUBLISHING").map((s) => (
             <span key={s.id} className={cn(s.changesRequested && "text-warning-foreground")}>
@@ -84,7 +91,7 @@ export function WorkItemRow({ item }: { item: WorkItem }) {
           ))}
           {item.publications.length ? (
             <span>
-              Publishing {verified}/{required.length} verified
+              Posting {verified}/{required.length} verified
               {" · "}
               {item.publications.map((p) => `${DESTINATION_LABELS[p.destination]}: ${pubState(p).label.toLowerCase()}`).join(", ")}
             </span>

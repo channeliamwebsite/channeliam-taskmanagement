@@ -7,6 +7,7 @@ import { CheckInCard } from "@/components/attendance/check-in-card";
 import { ROLE_LABELS } from "@/lib/auth/roles";
 import { monthRange, parseMonth, summarizeDay, weekDates, type DaySummary } from "@/lib/attendance";
 import { getWorkPolicy, listMyAttendance } from "@/lib/data/attendance";
+import { getCheckInWorkspace } from "@/lib/data/attendance-today";
 import { getCheckInRequirement } from "@/lib/data/geofence";
 import { listHolidays, listLeaveForUser } from "@/lib/data/hr";
 import { approvedLeaveByDate, holidaysByDate } from "@/lib/hr/leave";
@@ -18,8 +19,12 @@ import { NoWorkspace, getPageContext } from "../_components/context";
 export const metadata: Metadata = { title: "Attendance" };
 
 export default async function AttendancePage({ searchParams }: PageProps<"/attendance">) {
-  const { session, workspace } = await getPageContext();
-  if (!workspace) return <NoWorkspace session={session} />;
+  const { session, workspace: viewed } = await getPageContext();
+  if (!viewed) return <NoWorkspace session={session} />;
+  // Attendance is recorded in a workspace the caller belongs to (071), which
+  // may differ from the one a manager is currently viewing.
+  const checkInWorkspace = await getCheckInWorkspace(session.user.id, viewed);
+  const workspace = checkInWorkspace ?? viewed;
 
   const timeZone = workspace.timezone || BUSINESS_TIMEZONE;
   const now = new Date();
@@ -37,7 +42,7 @@ export default async function AttendancePage({ searchParams }: PageProps<"/atten
     getWorkPolicy(),
     listLeaveForUser(session.user.id, from, to),
     listHolidays(from, to),
-    getCheckInRequirement(workspace.id),
+    checkInWorkspace ? getCheckInRequirement(checkInWorkspace.id) : null,
   ]);
   // Approved leave, holidays and weekly offs shape days without attendance (034).
   const context = { leave: approvedLeaveByDate(leave), holidays: holidaysByDate(holidays), weeklyOffDays: policy.weeklyOffDays };
@@ -59,7 +64,7 @@ export default async function AttendancePage({ searchParams }: PageProps<"/atten
 
       <div className="grid grid-cols-[minmax(0,1fr)] gap-4 lg:grid-cols-3">
         <div className="grid min-w-0 gap-4 lg:col-span-2">
-          {requirement.canCheckIn ? (
+          {requirement?.canCheckIn ? (
             <CheckInCard
               workspaceId={workspace.id}
               workspaceName={workspace.name}
@@ -75,7 +80,9 @@ export default async function AttendancePage({ searchParams }: PageProps<"/atten
           ) : (
             // Super Admins oversee attendance only; the check-in functions refuse them too (071).
             <Section title="Today">
-              <p className="text-sm text-muted-foreground">Super Admins oversee attendance and do not check in.</p>
+              <p className="text-sm text-muted-foreground">
+                {requirement ? "Super Admins oversee attendance and do not check in." : "You are not a member of any workspace yet, so check-in is not available. Ask a Super Admin to add you."}
+              </p>
             </Section>
           )}
           <Section title="This week">

@@ -1,8 +1,11 @@
 import { AlertTriangle, CalendarClock, CheckCircle2, History, ListTodo, Sun } from "lucide-react";
 import type { Metadata } from "next";
+import { Suspense } from "react";
 import { redirect } from "next/navigation";
 
 import { EmptyState, PageHeader, Section } from "@/components/app/page-header";
+import { TodayAttendance } from "@/components/attendance/today-attendance";
+import { Skeleton } from "@/components/ui/skeleton";
 import { StatCard } from "@/components/dashboard/widgets";
 import { MeetingLinksCard } from "@/components/app/meeting-links-card";
 import { NewTaskButton } from "@/components/tasks/new-task-button";
@@ -113,6 +116,13 @@ export default async function MyDayPage() {
           />
         }
       />
+
+      {/* Daily attendance on the opening page: the same card and actions as /attendance. */}
+      <Suspense fallback={<Skeleton className="mb-6 h-40 rounded-xl" />}>
+        <div className="mb-6 empty:hidden">
+          <TodayAttendance session={session} workspace={workspace} />
+        </div>
+      </Suspense>
 
       <div className="mb-6">
         <MeetingLinksCard

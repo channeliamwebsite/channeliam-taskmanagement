@@ -2,19 +2,20 @@ import "server-only";
 
 import { supabaseAttachmentStorage } from "@/lib/attachment-storage";
 import { createClient } from "@/lib/supabase/server";
-import { FEEDBACK_PREFIX, isExpired } from "@/lib/verification-attachments";
+import { WRITING_PREFIX, type Writing, approvedSubmission, decodeWriting } from "@/lib/workflow-workspace";
+import { FEEDBACK_PREFIX, isExpired, isKept } from "@/lib/verification-attachments";
 
 export type VerificationAttachment = {
   id: string;
   taskId: string;
-  kind: "IMAGE" | "LINK";
+  kind: "IMAGE" | "VIDEO" | "LINK";
   name: string;
-  url: string | null; // LINK: the https URL; IMAGE: short-lived thumbnail URL (null once expired)
+  url: string | null; // LINK: the https URL; IMAGE/VIDEO: short-lived signed URL (null once expired)
   description: string | null;
   sizeBytes: number | null;
   uploadedByName: string | null;
   createdAt: string;
-  expiresAt: string | null;
+  expiresAt: string | null; // null when kept permanently (approved or awaiting review)
   expired: boolean;
   submissionId: string | null;
 };
@@ -29,7 +30,7 @@ export async function listVerificationAttachments(taskIds: string[]): Promise<Ve
     .from("task_attachments")
     .select("id, task_id, kind, file_name, file_url, storage_path, description, file_size, created_at, expires_at, expired_at, submission_id, uploader:profiles!task_attachments_uploaded_by_fkey(full_name, email)")
     .in("task_id", taskIds.slice(0, 200))
-    .in("kind", ["IMAGE", "LINK"])
+    .in("kind", ["IMAGE", "VIDEO", "LINK"])
     .order("created_at", { ascending: false })
     .limit(300);
   if (error) {
@@ -37,22 +38,22 @@ export async function listVerificationAttachments(taskIds: string[]): Promise<Ve
     return [];
   }
   const now = Date.now();
-  const live = data.filter((r) => r.kind === "IMAGE" && r.storage_path && !isExpired({ expiresAt: r.expires_at, expiredAt: r.expired_at }, now));
+  const live = data.filter((r) => r.kind !== "LINK" && r.storage_path && !isExpired({ expiresAt: r.expires_at, expiredAt: r.expired_at }, now));
   const thumbs = await supabaseAttachmentStorage(supabase).signedUrls(live.map((r) => r.storage_path!), THUMB_SECONDS);
   return data.map((r) => {
-    const expired = r.kind === "IMAGE" && isExpired({ expiresAt: r.expires_at, expiredAt: r.expired_at }, now);
+    const expired = r.kind !== "LINK" && isExpired({ expiresAt: r.expires_at, expiredAt: r.expired_at }, now);
     const uploader = r.uploader as { full_name: string | null; email: string | null } | null;
     return {
       id: r.id,
       taskId: r.task_id,
-      kind: r.kind as "IMAGE" | "LINK",
+      kind: r.kind as "IMAGE" | "VIDEO" | "LINK",
       name: r.file_name,
       url: r.kind === "LINK" ? r.file_url : expired ? null : (thumbs.get(r.storage_path ?? "") ?? null),
       description: r.description,
       sizeBytes: r.file_size,
       uploadedByName: uploader?.full_name || uploader?.email || null,
       createdAt: r.created_at,
-      expiresAt: r.expires_at,
+      expiresAt: isKept(r.expires_at) ? null : r.expires_at,
       expired,
       submissionId: r.submission_id,
     };
@@ -60,11 +61,16 @@ export async function listVerificationAttachments(taskIds: string[]): Promise<Ve
 }
 
 export type TimelineEntry =
-  | { type: "SUBMITTED"; at: string; round: number; attachments: VerificationAttachment[] }
+  | { type: "SUBMITTED"; at: string; round: number; attachments: VerificationAttachment[]; writing: Writing | null }
   | { type: "SHARED"; at: string; attachments: VerificationAttachment[] }
   | { type: "CHANGES"; at: string; feedback: string | null; by: string | null }
   | { type: "APPROVED"; at: string };
-export type StageAttachments = { id: string; title: string; ownerName: string | null; entries: TimelineEntry[] };
+export type StageInput = { id: string; title: string; ownerName: string | null; ownerId?: string | null; kind?: string | null; status?: string | null };
+export type StageAttachments = StageInput & {
+  entries: TimelineEntry[];
+  /** The approved submission (files and/or writing), shared with later stages. */
+  approved: Extract<TimelineEntry, { type: "SUBMITTED" }> | null;
+};
 export type WorkflowAttachments = { brief: { title: string; description: string | null } | null; references: VerificationAttachment[]; stages: StageAttachments[] };
 
 /**
@@ -74,11 +80,11 @@ export type WorkflowAttachments = { brief: { title: string; description: string 
  */
 export async function loadWorkflowAttachments(
   itemId: string | null,
-  stages: { id: string; title: string; ownerName: string | null }[],
+  stages: StageInput[],
 ): Promise<WorkflowAttachments> {
   const stageIds = stages.map((s) => s.id);
   const supabase = await createClient();
-  const [attachments, history, comments, item] = await Promise.all([
+  const [attachments, history, comments, item, writings] = await Promise.all([
     listVerificationAttachments(itemId ? [itemId, ...stageIds] : stageIds),
     stageIds.length
       ? supabase.from("task_status_history").select("task_id, from_status, to_status, changed_at").in("task_id", stageIds).order("changed_at")
@@ -94,12 +100,21 @@ export async function loadWorkflowAttachments(
     // The work brief; RLS returns it only to people with access to the item
     // (its stage owners reach it through 047's ancestor access).
     itemId ? supabase.from("tasks").select("title, description").eq("id", itemId).maybeSingle() : Promise.resolve({ data: null }),
+    // Writing submissions (074): comments on WRITING stages by their owner.
+    stageIds.length
+      ? supabase.from("task_comments").select("task_id, user_id, comment, created_at").in("task_id", stageIds).like("comment", `${WRITING_PREFIX}%`).order("created_at")
+      : Promise.resolve({ data: [] as { task_id: string; user_id: string; comment: string; created_at: string }[] }),
   ]);
 
   const result: StageAttachments[] = stages.map((stage) => {
     const groups = new Map<string, VerificationAttachment[]>();
     for (const a of attachments) if (a.taskId === stage.id) groups.set(a.submissionId ?? a.id, [...(groups.get(a.submissionId ?? a.id) ?? []), a]);
     const pending = [...groups.values()].map((g) => ({ at: g.reduce((m, a) => (a.createdAt < m ? a.createdAt : m), g[0].createdAt), files: g }));
+    // Only the stage owner's own writing counts (anyone with access may comment).
+    const drafts = (writings.data ?? [])
+      .filter((c) => c.task_id === stage.id && (!stage.ownerId || c.user_id === stage.ownerId))
+      .map((c) => ({ at: c.created_at, writing: decodeWriting(c.comment) }))
+      .filter((d): d is { at: string; writing: Writing } => d.writing !== null);
     const notes = (comments.data ?? []).filter((c) => c.task_id === stage.id).map((c) => ({ ...c, used: false }));
     const entries: TimelineEntry[] = [];
     let round = 0;
@@ -108,7 +123,9 @@ export async function loadWorkflowAttachments(
         round++;
         const files = pending.filter((p) => p.at <= h.changed_at).flatMap((p) => p.files);
         for (let i = pending.length - 1; i >= 0; i--) if (pending[i].at <= h.changed_at) pending.splice(i, 1);
-        entries.push({ type: "SUBMITTED", at: h.changed_at, round, attachments: files });
+        const text = drafts.filter((d) => d.at <= h.changed_at).at(-1)?.writing ?? null;
+        for (let i = drafts.length - 1; i >= 0; i--) if (drafts[i].at <= h.changed_at) drafts.splice(i, 1);
+        entries.push({ type: "SUBMITTED", at: h.changed_at, round, attachments: files, writing: text });
       } else if (h.from_status === "IN_REVIEW" && h.to_status === "IN_PROGRESS") {
         const t = new Date(h.changed_at).getTime();
         const note = notes.find((n) => !n.used && Math.abs(new Date(n.created_at).getTime() - t) < 5 * 60_000);
@@ -125,7 +142,7 @@ export async function loadWorkflowAttachments(
       entries.push({ type: "CHANGES", at: n.created_at, feedback: n.comment.slice(FEEDBACK_PREFIX.length), by: author?.full_name || author?.email || null });
     }
     entries.sort((a, b) => (a.at < b.at ? 1 : -1));
-    return { ...stage, entries };
+    return { ...stage, entries, approved: approvedSubmission(entries) as Extract<TimelineEntry, { type: "SUBMITTED" }> | null };
   });
   const brief = item.data as { title: string; description: string | null } | null;
   return { brief: brief ?? null, references: itemId ? attachments.filter((a) => a.taskId === itemId) : [], stages: result };

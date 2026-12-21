@@ -28,6 +28,16 @@ import {
   type WorkflowType,
 } from "@/lib/workflow";
 
+/** One shared workflow: a Writing, a Creative and a Posting stage (owners chosen per stage). */
+function sharedStages(type: WorkflowType): StageDraft[] {
+  const title = (kind: StageKind, fallback: string) => STAGE_TEMPLATES[type].find((s) => s.kind === kind)?.title ?? fallback;
+  return [
+    { kind: "WRITING", title: title("WRITING", "Writing"), assigneeId: "", dueDate: "" },
+    { kind: "CREATIVE", title: title("CREATIVE", "Creative"), assigneeId: "", dueDate: "" },
+    { kind: "PUBLISHING", title: "Posting", assigneeId: "", dueDate: "", scheduledAt: "", platforms: ["INSTAGRAM", "FACEBOOK"] },
+  ];
+}
+
 export type MemberOption = { userId: string; name: string; departmentId: string | null; departmentName: string | null };
 export type ProjectOption = { id: string; name: string; clientName: string | null; workspaceId: string; workspaceName: string };
 export type DepartmentOption = { id: string; code: "NEWS" | "CREATIVE" | "DIGITAL"; name: string };
@@ -67,7 +77,7 @@ export function NewWorkItemButton({
   const [ownerId, setOwnerId] = useState(currentUserId);
   const [priority, setPriority] = useState<Priority>("MEDIUM");
   const [dueDate, setDueDate] = useState("");
-  const [stages, setStages] = useState<StageDraft[]>(STAGE_TEMPLATES[defaultType].map((s) => ({ ...s, assigneeId: "", dueDate: "" })));
+  const [stages, setStages] = useState<StageDraft[]>(() => sharedStages(defaultType));
   const [pubs, setPubs] = useState(emptyPubs);
   const [error, setError] = useState<string | null>(null);
   const [addRefs, setAddRefs] = useState(true);
@@ -80,7 +90,7 @@ export function NewWorkItemButton({
 
   function reset(next: WorkflowType) {
     setType(next);
-    setStages(STAGE_TEMPLATES[next].map((s) => ({ ...s, assigneeId: "", dueDate: "" })));
+    setStages(sharedStages(next));
     setPubs(emptyPubs());
   }
 
@@ -168,8 +178,8 @@ export function NewWorkItemButton({
               <Input id="wf-title" value={title} onChange={(e) => setTitle(e.target.value)} maxLength={500} className="h-9" autoFocus />
             </div>
             <div className="grid gap-1.5">
-              <Label htmlFor="wf-desc">Brief</Label>
-              <Textarea id="wf-desc" value={description} onChange={(e) => setDescription(e.target.value)} rows={2} maxLength={20000} />
+              <Label htmlFor="wf-desc">Work brief and instructions</Label>
+              <Textarea id="wf-desc" value={description} onChange={(e) => setDescription(e.target.value)} rows={5} maxLength={20000} placeholder="What is needed, key messages, tone, sizes, deadlines, publishing instructions…" />
             </div>
             <div className="grid gap-3 sm:grid-cols-3">
               <div className="grid gap-1.5">
@@ -189,7 +199,7 @@ export function NewWorkItemButton({
             </div>
 
             <fieldset className="grid gap-2 rounded-lg border border-border/70 p-3">
-              <legend className="px-1 text-sm font-medium">Production stages (parallel)</legend>
+              <legend className="px-1 text-sm font-medium">Shared workflow stages: Writing → Creative → Posting</legend>
               {stages.map((s, i) => {
                 const set = (p: Partial<StageDraft>) => setStages((all) => all.map((x, j) => (j === i ? { ...x, ...p } : x)));
                 const posting = s.kind === "PUBLISHING";
@@ -211,7 +221,7 @@ export function NewWorkItemButton({
                       ) : (
                         <Input value={s.title} aria-label="Stage title" placeholder="e.g. Poster, Reel" className="h-9" maxLength={200} onChange={(e) => set({ title: e.target.value })} />
                       )}
-                      {people(s.assigneeId, (v) => set({ assigneeId: v }), posting ? "Publisher" : "Stage owner", posting)}
+                      {people(s.assigneeId, (v) => set({ assigneeId: v }), posting ? "Posting employee" : `${STAGE_LABELS[s.kind]} employee`, posting)}
                       {posting ? (
                         <Input type="datetime-local" value={s.scheduledAt ?? ""} aria-label="Posting time" className="h-9" onChange={(e) => set({ scheduledAt: e.target.value })} />
                       ) : (

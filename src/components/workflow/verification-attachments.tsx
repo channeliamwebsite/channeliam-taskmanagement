@@ -1,6 +1,6 @@
 "use client";
 
-import { Download, ExternalLink, ImageOff, Loader2, Maximize2 } from "lucide-react";
+import { Check, Copy, Download, ExternalLink, ImageOff, Loader2, Maximize2, Play } from "lucide-react";
 import { useState, useTransition } from "react";
 import { toast } from "sonner";
 
@@ -9,6 +9,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { getAttachmentUrl } from "@/lib/actions/verification";
 import type { StageAttachments, TimelineEntry, VerificationAttachment } from "@/lib/data/verification";
 import { formatBytes } from "@/lib/verification-attachments";
+import { type Writing, writingForClipboard } from "@/lib/workflow-workspace";
 
 const when = (iso: string) => new Date(iso).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit", timeZone: "Asia/Kolkata" });
 
@@ -34,7 +35,12 @@ function ImageCard({ a }: { a: VerificationAttachment }) {
   return (
     <div className="grid gap-1.5 rounded-lg border border-border/70 p-2">
       <button type="button" className="group relative overflow-hidden rounded" onClick={() => fetchUrl(false)} aria-label={`Preview ${a.name}`}>
-        {a.url ? (
+        {a.url && a.kind === "VIDEO" ? (
+          <span className="relative block">
+            <video src={a.url} muted preload="metadata" className="aspect-video w-full bg-black object-cover" />
+            <Play className="absolute inset-0 m-auto size-8 text-white drop-shadow" aria-hidden="true" />
+          </span>
+        ) : a.url ? (
           // eslint-disable-next-line @next/next/no-img-element -- short-lived signed URL from a private bucket
           <img src={a.url} alt={a.description ?? a.name} className="aspect-video w-full bg-muted object-cover" loading="lazy" />
         ) : (
@@ -47,7 +53,7 @@ function ImageCard({ a }: { a: VerificationAttachment }) {
       <span className="text-xs text-muted-foreground">
         {a.uploadedByName ?? "—"} · {when(a.createdAt)}
         <br />
-        {formatBytes(a.sizeBytes)}{a.expiresAt ? ` · Available until ${when(a.expiresAt)}` : ""}
+        {formatBytes(a.sizeBytes)}{a.expiresAt ? ` · Available until ${when(a.expiresAt)}` : " · Kept"}
       </span>
       <Button size="sm" variant="outline" className="h-7" disabled={pending} onClick={() => fetchUrl(true)}>
         {pending ? <Loader2 className="animate-spin" /> : <Download aria-hidden="true" />} Download
@@ -58,8 +64,9 @@ function ImageCard({ a }: { a: VerificationAttachment }) {
             <DialogTitle className="truncate">{a.name}</DialogTitle>
             <DialogDescription>{a.uploadedByName ?? "Someone"} · {when(a.createdAt)}{a.expiresAt ? ` · available until ${when(a.expiresAt)}` : ""}</DialogDescription>
           </DialogHeader>
+          {preview && a.kind === "VIDEO" ? <video src={preview} controls autoPlay className="max-h-[75vh] w-full rounded bg-black" /> : null}
           {/* eslint-disable-next-line @next/next/no-img-element -- short-lived signed URL */}
-          {preview ? <img src={preview} alt={a.description ?? a.name} className="max-h-[75vh] w-full rounded object-contain" /> : null}
+          {preview && a.kind !== "VIDEO" ? <img src={preview} alt={a.description ?? a.name} className="max-h-[75vh] w-full rounded object-contain" /> : null}
         </DialogContent>
       </Dialog>
     </div>
@@ -69,7 +76,7 @@ function ImageCard({ a }: { a: VerificationAttachment }) {
 /** Image cards and links of one batch. */
 export function AttachmentGrid({ items, empty }: { items: VerificationAttachment[]; empty?: string }) {
   if (!items.length) return empty ? <p className="text-sm text-muted-foreground">{empty}</p> : null;
-  const images = items.filter((a) => a.kind === "IMAGE");
+  const images = items.filter((a) => a.kind !== "LINK");
   const links = items.filter((a) => a.kind === "LINK");
   return (
     <div className="grid gap-3">
@@ -106,7 +113,7 @@ const ENTRY_STYLE: Record<TimelineEntry["type"], { label: string; dot: string }>
 
 /** Employee submissions: per stage, newest first: submissions with files, send-backs with feedback, approval. */
 export function SubmissionTimeline({ stages, showTitles = true }: { stages: StageAttachments[]; showTitles?: boolean }) {
-  if (!stages.some((s) => s.entries.length)) return <p className="text-sm text-muted-foreground">Nothing has been submitted for verification yet.</p>;
+  if (!stages.some((s) => s.entries.length)) return <p className="text-sm text-muted-foreground">Nothing has been submitted yet.</p>;
   return (
     <div className="grid gap-6">
       {stages
@@ -129,12 +136,53 @@ export function SubmissionTimeline({ stages, showTitles = true }: { stages: Stag
                   {e.type === "CHANGES" && e.feedback ? (
                     <blockquote className="rounded-lg border-l-2 border-amber-500 bg-amber-500/5 px-3 py-2 text-sm whitespace-pre-wrap">{e.feedback}</blockquote>
                   ) : null}
-                  {e.type === "SUBMITTED" || e.type === "SHARED" ? <AttachmentGrid items={e.attachments} empty={e.type === "SUBMITTED" ? "No files attached to this submission." : undefined} /> : null}
+                  {e.type === "SUBMITTED" && e.writing ? <WritingView writing={e.writing} /> : null}
+                  {e.type === "SUBMITTED" || e.type === "SHARED" ? <AttachmentGrid items={e.attachments} empty={e.type === "SUBMITTED" && !e.writing ? "No files attached to this submission." : undefined} /> : null}
                 </li>
               ))}
             </ol>
           </div>
         ))}
+    </div>
+  );
+}
+
+/** Copies text to the clipboard with feedback. */
+export function CopyButton({ text, label = "Copy" }: { text: string; label?: string }) {
+  const [copied, setCopied] = useState(false);
+  return (
+    <Button
+      type="button" size="sm" variant="outline" className="h-7"
+      onClick={() =>
+        navigator.clipboard.writeText(text).then(
+          () => { setCopied(true); setTimeout(() => setCopied(false), 1500); },
+          () => toast.error("Could not copy. Select the text and copy it manually."),
+        )
+      }
+    >
+      {copied ? <Check aria-hidden="true" /> : <Copy aria-hidden="true" />} {copied ? "Copied" : label}
+    </Button>
+  );
+}
+
+/** A writing submission: headline, caption and description, each copyable. */
+export function WritingView({ writing, prominent }: { writing: Writing; prominent?: boolean }) {
+  const part = (label: string, text: string) =>
+    text ? (
+      <div className="grid gap-1">
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-xs font-medium tracking-wide text-muted-foreground uppercase">{label}</span>
+          <CopyButton text={text} label={`Copy ${label.toLowerCase()}`} />
+        </div>
+        <p className={`text-sm whitespace-pre-wrap break-words ${label === "Headline" && prominent ? "text-base font-semibold" : ""}`}>{text}</p>
+      </div>
+    ) : null;
+  return (
+    <div className={`grid gap-3 rounded-lg border p-3 ${prominent ? "border-emerald-500/40 bg-emerald-500/5" : "border-border/70"}`}>
+      {part("Headline", writing.headline)}
+      {part("Caption", writing.caption)}
+      {part("Description", writing.body)}
+      {prominent ? <div><CopyButton text={writingForClipboard(writing)} label="Copy caption for posting" /></div> : null}
     </div>
   );
 }

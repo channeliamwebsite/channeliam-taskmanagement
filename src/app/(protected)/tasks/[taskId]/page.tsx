@@ -12,7 +12,7 @@ import { ScheduleInput } from "@/components/tasks/schedule-input";
 import { TaskList } from "@/components/tasks/task-list";
 import { TaskStatusSelect } from "@/components/tasks/task-status-select";
 import { AttachmentGrid, SubmissionTimeline } from "@/components/workflow/verification-attachments";
-import { SubmitForVerificationButton } from "@/components/workflow/verification-submit";
+import { SubmitForVerificationButton, SubmitWritingButton } from "@/components/workflow/verification-submit";
 import { loadWorkflowAttachments } from "@/lib/data/verification";
 import { retentionHours } from "@/lib/verification-attachments";
 import { getParentCandidates, getTask, getTaskAncestors, getTaskComments, toTaskRows, assignedAtOf, priorityTargetInfo } from "@/lib/data/tasks";
@@ -47,7 +47,10 @@ export default async function TaskPage({ params }: PageProps<"/tasks/[taskId]">)
   ]);
   const parent = ancestors.at(-1) ?? null;
   // Workflow stages (063): verification images and links (073).
-  const files = task.stageKind ? await loadWorkflowAttachments(task.parentTaskId, [{ id: task.id, title: task.title, ownerName: null }]) : null;
+  const files = task.stageKind
+    ? await loadWorkflowAttachments(task.parentTaskId, [{ id: task.id, title: task.title, ownerName: null, ownerId: task.assignees[0]?.userId ?? null, kind: task.stageKind, status: task.status }])
+    : null;
+  const lastWriting = files?.stages[0]?.entries.find((e) => e.type === "SUBMITTED" && e.writing);
   const revision = Boolean(files?.stages[0]?.entries.some((e) => e.type === "CHANGES"));
 
   const memberOptions = members.map((m) => ({
@@ -159,6 +162,11 @@ export default async function TaskPage({ params }: PageProps<"/tasks/[taskId]">)
 
           {files ? (
             <>
+              {task.parentTaskId ? (
+                <Link href={`/workflow/${task.parentTaskId}`} className="rounded-lg border border-primary/30 bg-primary/5 px-4 py-3 text-sm font-medium text-primary hover:bg-primary/10">
+                  Open the shared workflow workspace → approved writing, creative and posting for the whole item
+                </Link>
+              ) : null}
               {files.brief ? (
                 <Section title="Work brief" description={files.brief.title}>
                   {files.brief.description ? (
@@ -175,7 +183,11 @@ export default async function TaskPage({ params }: PageProps<"/tasks/[taskId]">)
                 title="Submissions and review feedback"
                 action={
                   task.status === "IN_PROGRESS" && canUpdateStatus && session.profile.role !== "SUPER_ADMIN" && task.assignees.some((a) => a.userId === session.user.id) ? (
-                    <SubmitForVerificationButton stageId={task.id} retentionHours={retentionHours()} revision={revision} />
+                    task.stageKind === "WRITING" ? (
+                      <SubmitWritingButton stageId={task.id} revision={revision} initial={lastWriting?.type === "SUBMITTED" ? lastWriting.writing : null} />
+                    ) : (
+                      <SubmitForVerificationButton stageId={task.id} retentionHours={retentionHours()} revision={revision} allowVideo={task.stageKind === "CREATIVE"} />
+                    )
                   ) : null
                 }
               >

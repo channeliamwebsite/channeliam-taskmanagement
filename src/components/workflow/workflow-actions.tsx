@@ -12,7 +12,9 @@ import { Textarea } from "@/components/ui/textarea";
 import { approveTask, updateTaskStatus } from "@/lib/actions/tasks";
 import { handoverWorkItem, markPublished, requestChanges, verifyPublication } from "@/lib/actions/workflow";
 
-import { SubmitForVerificationButton } from "./verification-submit";
+import type { Writing } from "@/lib/workflow-workspace";
+
+import { SubmitForVerificationButton, SubmitWritingButton } from "./verification-submit";
 
 type Result = { ok: true; data?: unknown } | { ok: false; error: string };
 
@@ -39,14 +41,20 @@ function ActionButton({ label, icon, run, success, variant = "outline" }: { labe
 }
 
 /** Stage owner: start, submit for review, or mark completed (existing status action; RLS + 067 guard decide). */
-export function StageOwnerActions({ stageId, status, retentionHours, revision }: { stageId: string; status: string; retentionHours: number; revision?: boolean }) {
+export function StageOwnerActions({ stageId, status, retentionHours, revision, kind, lastWriting }: {
+  stageId: string; status: string; retentionHours: number; revision?: boolean; kind?: string | null; lastWriting?: Writing | null;
+}) {
   // 067: the owner may complete their own stage, directly or after submitting it for review.
   const complete = <ActionButton label="Mark completed" icon={<CheckCircle2 aria-hidden="true" />} variant="default" success="Stage completed" run={() => updateTaskStatus(stageId, "COMPLETED")} />;
   if (status === "TODO" || status === "BLOCKED") return <ActionButton label="Start" icon={<Play aria-hidden="true" />} success="Started" run={() => updateTaskStatus(stageId, "IN_PROGRESS")} />;
   if (status === "IN_PROGRESS")
     return (
       <span className="flex flex-wrap justify-end gap-1.5">
-        <SubmitForVerificationButton stageId={stageId} retentionHours={retentionHours} revision={revision} />
+        {kind === "WRITING" ? (
+          <SubmitWritingButton stageId={stageId} revision={revision} initial={lastWriting} />
+        ) : (
+          <SubmitForVerificationButton stageId={stageId} retentionHours={retentionHours} revision={revision} allowVideo={kind === "CREATIVE"} />
+        )}
         {complete}
       </span>
     );
@@ -133,6 +141,7 @@ export function VerifyButton({ publicationId }: { publicationId: string }) {
 export function MarkPublishedButton({ publicationId, destination }: { publicationId: string; destination: string }) {
   const [open, setOpen] = useState(false);
   const [url, setUrl] = useState("");
+  const [at, setAt] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [pending, start] = useTransition();
   return (
@@ -144,7 +153,7 @@ export function MarkPublishedButton({ publicationId, destination }: { publicatio
         <DialogContent className="sm:max-w-md">
           <DialogHeader>
             <DialogTitle>Published on {destination}</DialogTitle>
-            <DialogDescription>Records the actual publishing time now and completes your publishing task. Someone else verifies it.</DialogDescription>
+            <DialogDescription>Records when the post went live (now, unless you enter an earlier time) and completes your publishing task. Someone else verifies it.</DialogDescription>
           </DialogHeader>
           <form
             className="grid gap-4"
@@ -152,7 +161,7 @@ export function MarkPublishedButton({ publicationId, destination }: { publicatio
               e.preventDefault();
               setError(null);
               start(async () => {
-                const r = await markPublished(publicationId, url.trim() || null);
+                const r = await markPublished(publicationId, url.trim() || null, at ? new Date(at).toISOString() : null);
                 if (!r.ok) return setError(r.error);
                 toast.success("Publishing recorded");
                 setOpen(false);
@@ -163,6 +172,10 @@ export function MarkPublishedButton({ publicationId, destination }: { publicatio
             <div className="grid gap-1.5">
               <Label htmlFor={`url-${publicationId}`}>Link to the live post (optional)</Label>
               <Input id={`url-${publicationId}`} value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://" className="h-9" />
+            </div>
+            <div className="grid gap-1.5">
+              <Label htmlFor={`at-${publicationId}`}>Published at (leave empty for now)</Label>
+              <Input id={`at-${publicationId}`} type="datetime-local" value={at} onChange={(e) => setAt(e.target.value)} className="h-9" />
             </div>
             <DialogFooter>
               <Button type="button" variant="outline" onClick={() => setOpen(false)} disabled={pending}>Cancel</Button>

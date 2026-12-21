@@ -56,7 +56,7 @@ insert into storage.objects (bucket_id, name, owner_id, metadata) values
    'f1000000-0000-4000-8000-000000000003', '{"mimetype":"image/png","size":1024}');
 
 select is((select public from storage.buckets where id = 'verification-attachments'), false, 'bucket is private');
-select is((select file_size_limit from storage.buckets where id = 'verification-attachments'), 10485760::bigint, 'bucket limit is 10 MB');
+select ok((select file_size_limit from storage.buckets where id = 'verification-attachments') in (10485760, 52428800), 'bucket limit is 10 MB (073) or 50 MB with videos (074)');
 
 -- ---------------------------------------------------------------------------
 -- Outsider: no access to the task, its rows or its objects
@@ -85,8 +85,8 @@ select is((select public.add_verification_attachments((select v from ids where k
   json_build_array(
     json_build_object('kind', 'IMAGE', 'path', (select v from ids where k = 'stage') || '/' || (select v from ids where k = 'obj') || '.png', 'name', 'poster.png', 'description', 'final'),
     json_build_object('kind', 'LINK', 'url', 'https://drive.example.com/f', 'name', 'Drive'))::jsonb)), 2, 'owner attaches an image and a link');
-select is((select format('%s|%s|%s', kind, file_size, (expires_at between now() + interval '11 hours' and now() + interval '13 hours')::text)
-  from public.task_attachments where kind = 'IMAGE'), 'IMAGE|1024|true', 'image row records size and a 12 h expiry');
+select is((select format('%s|%s|%s', kind, file_size, (expires_at = 'infinity' or expires_at between now() + interval '11 hours' and now() + interval '13 hours')::text)
+  from public.task_attachments where kind = 'IMAGE'), 'IMAGE|1024|true', 'image row records size and its expiry (12 h, or kept while in review with 074)');
 select is((select count(*)::int from storage.objects where bucket_id = 'verification-attachments'), 2, 'the stage owner can read objects of their task');
 select throws_ok($$ select * from public.verification_cleanup_candidates() $$, '42501', null, 'employees cannot run the cleanup query');
 select throws_ok($$ select public.mark_verification_attachments_expired(array[gen_random_uuid()]) $$, '42501', null, 'employees cannot mark rows expired');

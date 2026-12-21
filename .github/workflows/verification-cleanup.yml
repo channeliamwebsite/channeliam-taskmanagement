@@ -1,0 +1,24 @@
+# Hourly trigger for /api/cron/verification-cleanup (073). Vercel Hobby allows
+# only one cron run per day (vercel.json keeps a daily backstop), and 12-hour
+# retention needs timelier cleanup. Needs repository secrets:
+#   CLEANUP_URL  = https://<production host>/api/cron/verification-cleanup
+#   CRON_SECRET  = the same value as the Vercel Production CRON_SECRET
+# Without them the job exits successfully and does nothing.
+name: Verification attachment cleanup
+on:
+  schedule:
+    - cron: "17 * * * *"
+  workflow_dispatch:
+permissions: {}
+jobs:
+  cleanup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Call the cleanup endpoint
+        env:
+          CLEANUP_URL: ${{ secrets.CLEANUP_URL }}
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+        run: |
+          if [ -z "$CLEANUP_URL" ] || [ -z "$CRON_SECRET" ]; then echo "Secrets not set; skipping."; exit 0; fi
+          curl --fail-with-body -sS --max-time 120 -H "Authorization: Bearer $CRON_SECRET" "$CLEANUP_URL"

@@ -1960,6 +1960,12 @@ export type Database = {
       task_attachments: {
         Row: {
           created_at: string
+          description: string | null
+          expired_at: string | null
+          expires_at: string | null
+          kind: string
+          storage_path: string | null
+          submission_id: string | null
           file_name: string
           file_size: number | null
           file_type: string | null
@@ -1971,6 +1977,12 @@ export type Database = {
         ComputedFields: never
         Insert: {
           created_at?: string
+          description?: string | null
+          expired_at?: string | null
+          expires_at?: string | null
+          kind?: string
+          storage_path?: string | null
+          submission_id?: string | null
           file_name: string
           file_size?: number | null
           file_type?: string | null
@@ -1981,6 +1993,12 @@ export type Database = {
         }
         Update: {
           created_at?: string
+          description?: string | null
+          expired_at?: string | null
+          expires_at?: string | null
+          kind?: string
+          storage_path?: string | null
+          submission_id?: string | null
           file_name?: string
           file_size?: number | null
           file_type?: string | null
@@ -2498,7 +2516,16 @@ export type Database = {
         }
         Returns: string
       }
+      add_verification_attachments: {
+        Args: { p_items: Json; p_retention_hours?: number; p_submission: string; p_task: string }
+        Returns: number
+      }
       handover_work_item: { Args: { p_work_item: string }; Returns: number }
+      mark_verification_attachments_expired: { Args: { p_ids: string[] }; Returns: number }
+      verification_cleanup_candidates: {
+        Args: { p_limit?: number; p_orphan_hours?: number }
+        Returns: { attachment_id: string | null; storage_path: string }[]
+      }
       list_workflow_assignable_employees: {
         Args: never
         Returns: { department_id: string | null; full_name: string | null; id: string }[]

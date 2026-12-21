@@ -1,4 +1,4 @@
-import { Clock, Layers, Send } from "lucide-react";
+import { Clock, Layers, Paperclip, Send } from "lucide-react";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
@@ -9,8 +9,12 @@ import { StatCard } from "@/components/dashboard/widgets";
 import { Badge } from "@/components/ui/badge";
 import { PlatformLabel } from "@/components/workflow/platform-icon";
 import { AddPublicationButton, EditPublicationButton } from "@/components/workflow/publication-plan";
+import { VerificationAttachments } from "@/components/workflow/verification-attachments";
+import { WorkItemManage } from "@/components/workflow/work-item-manage";
 import { HandoverButton, MarkPublishedButton, StageOwnerActions, StageReviewActions, VerifyButton } from "@/components/workflow/workflow-actions";
 import { getTask } from "@/lib/data/tasks";
+import { listVerificationAttachments } from "@/lib/data/verification";
+import { retentionHours } from "@/lib/verification-attachments";
 import { getWorkItem } from "@/lib/data/workflow";
 import { formatDate, formatDateTime } from "@/lib/domain";
 import { DESTINATIONS, DESTINATION_LABELS, STAGE_LABELS, WORKFLOW_LABELS, formatDuration, itemPhases, stageMetrics } from "@/lib/workflow";
@@ -52,6 +56,11 @@ export default async function WorkItemPage({ params }: PageProps<"/workflow/[ite
   const planOpen = !readOnly && coordinator && item.status !== "COMPLETED" && item.status !== "CANCELLED";
   const members = planOpen ? (await loadFormOptions()).members : [];
   const unplanned = DESTINATIONS.filter((d) => !item.publications.some((p) => p.destination === d));
+  const attachments = await listVerificationAttachments(production.map((s) => s.id));
+  // Delete only before any work (073 guard re-checks comments/attachments too); otherwise cancel.
+  const hasHistory = production.some((s) => s.status !== "TODO" || s.revisions > 0) || item.publications.some((p) => p.publishedAt) || attachments.length > 0;
+  const manage = !readOnly && coordinator;
+  const closed = item.status === "COMPLETED" || item.status === "CANCELLED";
   const pendingHandover = item.publications.some((p) => !p.taskId) && item.status !== "COMPLETED" && item.status !== "CANCELLED";
 
   return (
@@ -64,6 +73,13 @@ export default async function WorkItemPage({ params }: PageProps<"/workflow/[ite
             <PipelineBadge stage={item.pipeline} />
             <PriorityBadge priority={item.priority} />
             {readOnly ? <Badge variant="neutral">Read-only</Badge> : null}
+            {manage ? (
+              <WorkItemManage
+                item={{ id: item.id, title: item.title, description: item.description, priority: item.priority, dueDate: item.dueDate, stageCount: item.stages.length, publicationCount: item.publications.length }}
+                canDelete={!hasHistory && item.createdBy === me}
+                canCancel={!closed}
+              />
+            ) : null}
           </span>
         }
       >
@@ -119,7 +135,7 @@ export default async function WorkItemPage({ params }: PageProps<"/workflow/[ite
                           {readOnly ? null : approvable.has(s.id) ? (
                             <StageReviewActions stageId={s.id} />
                           ) : s.ownerId === me ? (
-                            <StageOwnerActions stageId={s.id} status={s.status} />
+                            <StageOwnerActions stageId={s.id} status={s.status} retentionHours={retentionHours()} />
                           ) : null}
                         </td>
                       </tr>
@@ -129,6 +145,10 @@ export default async function WorkItemPage({ params }: PageProps<"/workflow/[ite
               </table>
             </div>
           )}
+        </Section>
+
+        <Section title="Verification files" icon={Paperclip} description="Images and links sent with each verification request. Images are deleted automatically after they expire; the record stays.">
+          <VerificationAttachments attachments={attachments} stageTitles={Object.fromEntries(production.map((s) => [s.id, s.title]))} />
         </Section>
 
         <Section

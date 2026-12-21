@@ -1,6 +1,6 @@
 "use client";
 
-import { CheckCircle2, Globe, Loader2, Play, RotateCcw, Send, ShieldCheck, Truck } from "lucide-react";
+import { CheckCircle2, Globe, Loader2, Play, RotateCcw, ShieldCheck, Truck } from "lucide-react";
 import { useState, useTransition, type ReactNode } from "react";
 import { toast } from "sonner";
 
@@ -10,6 +10,8 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { approveTask, updateTaskStatus } from "@/lib/actions/tasks";
 import { handoverWorkItem, markPublished, requestChanges, verifyPublication } from "@/lib/actions/workflow";
+
+import { SubmitForVerificationButton } from "./verification-submit";
 
 type Result = { ok: true; data?: unknown } | { ok: false; error: string };
 
@@ -36,14 +38,14 @@ function ActionButton({ label, icon, run, success, variant = "outline" }: { labe
 }
 
 /** Stage owner: start, submit for review, or mark completed (existing status action; RLS + 067 guard decide). */
-export function StageOwnerActions({ stageId, status }: { stageId: string; status: string }) {
+export function StageOwnerActions({ stageId, status, retentionHours }: { stageId: string; status: string; retentionHours: number }) {
   // 067: the owner may complete their own stage, directly or after submitting it for review.
   const complete = <ActionButton label="Mark completed" icon={<CheckCircle2 aria-hidden="true" />} variant="default" success="Stage completed" run={() => updateTaskStatus(stageId, "COMPLETED")} />;
   if (status === "TODO" || status === "BLOCKED") return <ActionButton label="Start" icon={<Play aria-hidden="true" />} success="Started" run={() => updateTaskStatus(stageId, "IN_PROGRESS")} />;
   if (status === "IN_PROGRESS")
     return (
       <span className="flex flex-wrap justify-end gap-1.5">
-        <ActionButton label="Submit for review" icon={<Send aria-hidden="true" />} success="Submitted for review" run={() => updateTaskStatus(stageId, "IN_REVIEW")} />
+        <SubmitForVerificationButton stageId={stageId} retentionHours={retentionHours} />
         {complete}
       </span>
     );

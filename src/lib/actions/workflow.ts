@@ -199,3 +199,74 @@ export async function addPublication(itemId: string, destination: Destination, a
   refresh();
   return ok();
 }
+
+// ---------------------------------------------------------------------------
+// Work item edit / delete / cancel (073). Coordinators (Admin, Operational
+// Manager) only; RLS decides which items each may change (validate_task full
+// edit gate, 045 delete rule: creator only) and 073 blocks deleting an item
+// with history, so these checks are not just hidden buttons.
+// ---------------------------------------------------------------------------
+async function coordinator() {
+  const actor = await writer();
+  if (!actor.ok) return actor;
+  if (actor.profile.role !== "ADMIN" && actor.profile.role !== "OPERATIONAL_MANAGER") return fail(NOT_PERMITTED);
+  return actor;
+}
+
+export type WorkItemEdit = { title?: string; description?: string | null; priority?: Priority; dueDate?: string | null };
+
+/** Saves only the fields the form changed. */
+export async function updateWorkItem(itemId: string, changes: WorkItemEdit): Promise<ActionResult> {
+  const actor = await coordinator();
+  if (!actor.ok) return actor;
+  if (!isUuid(itemId)) return fail("Invalid item.");
+  const update: { title?: string; description?: string | null; priority?: Priority; due_date?: string | null } = {};
+  if (changes.title !== undefined) {
+    const title = cleanText(changes.title, 500);
+    if (!title) return fail("Title is required.");
+    update.title = title;
+  }
+  if (changes.description !== undefined) update.description = cleanText(changes.description, 20000);
+  if (changes.priority !== undefined) {
+    if (!isPriority(changes.priority)) return fail("Invalid priority.");
+    update.priority = changes.priority;
+  }
+  if (changes.dueDate !== undefined) {
+    const due = parseDate(changes.dueDate);
+    if (due === undefined) return fail("Due date must be valid.");
+    update.due_date = due;
+  }
+  if (!Object.keys(update).length) return ok();
+  const { data, error } = await actor.supabase.from("tasks").update(update).eq("id", itemId).neq("workflow_type", "NONE").is("parent_task_id", null).select("id");
+  if (error) return fail(dbError(error, "Could not save the item."));
+  if (!data.length) return fail(NOT_PERMITTED);
+  refresh();
+  return ok();
+}
+
+/** Deletes an item that has no history yet (073 guard refuses otherwise). Stages and plan go with it; nothing else. */
+export async function deleteWorkItem(itemId: string): Promise<ActionResult> {
+  const actor = await coordinator();
+  if (!actor.ok) return actor;
+  if (!isUuid(itemId)) return fail("Invalid item.");
+  const { data, error } = await actor.supabase.from("tasks").delete().eq("id", itemId).neq("workflow_type", "NONE").is("parent_task_id", null).select("id");
+  if (error) return fail(dbError(error, "Could not delete the item."));
+  if (!data.length) return fail("Only the coordinator who created this item can delete it.");
+  refresh();
+  return ok();
+}
+
+/** Archives an item: the item and its open stages become CANCELLED (existing status); history is kept. */
+export async function cancelWorkItem(itemId: string): Promise<ActionResult> {
+  const actor = await coordinator();
+  if (!actor.ok) return actor;
+  if (!isUuid(itemId)) return fail("Invalid item.");
+  const open = ["TODO", "IN_PROGRESS", "IN_REVIEW", "BLOCKED"] as const;
+  const { data, error } = await actor.supabase.from("tasks").update({ status: "CANCELLED" }).eq("id", itemId).neq("workflow_type", "NONE").is("parent_task_id", null).in("status", open).select("id");
+  if (error) return fail(dbError(error, "Could not cancel the item."));
+  if (!data.length) return fail(NOT_PERMITTED);
+  // Stages this coordinator may edit; RLS skips the rest, which stay with their owners.
+  await actor.supabase.from("tasks").update({ status: "CANCELLED" }).eq("parent_task_id", itemId).in("status", open);
+  refresh();
+  return ok();
+}

@@ -25,7 +25,8 @@ export const PROTECTED_ROUTES = [
 
 /** Reachable both signed in and signed out (no redirect either way). */
 // /auth/callback finishes links whose session is in the URL fragment (browser only).
-export const NEUTRAL_ROUTES = ["/auth/signout", "/auth/confirm", "/auth/callback"] as const;
+// /api/cron authenticates with CRON_SECRET itself (no user session).
+export const NEUTRAL_ROUTES = ["/auth/signout", "/auth/confirm", "/auth/callback", "/api/cron"] as const;
 
 /**
  * Supabase falls back to the Site URL ("/") when it cannot use the requested

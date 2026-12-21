@@ -11,9 +11,9 @@ import { AssigneesPanel, ProgressControl, TaskHeaderActions } from "@/components
 import { ScheduleInput } from "@/components/tasks/schedule-input";
 import { TaskList } from "@/components/tasks/task-list";
 import { TaskStatusSelect } from "@/components/tasks/task-status-select";
-import { VerificationAttachments } from "@/components/workflow/verification-attachments";
+import { AttachmentGrid, SubmissionTimeline } from "@/components/workflow/verification-attachments";
 import { SubmitForVerificationButton } from "@/components/workflow/verification-submit";
-import { listVerificationAttachments } from "@/lib/data/verification";
+import { loadWorkflowAttachments } from "@/lib/data/verification";
 import { retentionHours } from "@/lib/verification-attachments";
 import { getParentCandidates, getTask, getTaskAncestors, getTaskComments, toTaskRows, assignedAtOf, priorityTargetInfo } from "@/lib/data/tasks";
 import { getWorkspaceMembers } from "@/lib/data/workspace";
@@ -47,7 +47,8 @@ export default async function TaskPage({ params }: PageProps<"/tasks/[taskId]">)
   ]);
   const parent = ancestors.at(-1) ?? null;
   // Workflow stages (063): verification images and links (073).
-  const attachments = task.stageKind ? await listVerificationAttachments([task.id]) : [];
+  const files = task.stageKind ? await loadWorkflowAttachments(task.parentTaskId, [{ id: task.id, title: task.title, ownerName: null }]) : null;
+  const revision = Boolean(files?.stages[0]?.entries.some((e) => e.type === "CHANGES"));
 
   const memberOptions = members.map((m) => ({
     userId: m.userId,
@@ -156,17 +157,22 @@ export default async function TaskPage({ params }: PageProps<"/tasks/[taskId]">)
             )}
           </Section>
 
-          {task.stageKind ? (
-            <Section
-              title="Verification files"
-              action={
-                task.status === "IN_PROGRESS" && canUpdateStatus && session.profile.role !== "SUPER_ADMIN" && task.assignees.some((a) => a.userId === session.user.id) ? (
-                  <SubmitForVerificationButton stageId={task.id} retentionHours={retentionHours()} />
-                ) : null
-              }
-            >
-              <VerificationAttachments attachments={attachments} stageTitles={{ [task.id]: task.title }} />
-            </Section>
+          {files ? (
+            <>
+              <Section title={`Reference materials${files.references.length ? ` (${files.references.length})` : ""}`}>
+                <AttachmentGrid items={files.references} empty="No reference materials for this item." />
+              </Section>
+              <Section
+                title="My submissions"
+                action={
+                  task.status === "IN_PROGRESS" && canUpdateStatus && session.profile.role !== "SUPER_ADMIN" && task.assignees.some((a) => a.userId === session.user.id) ? (
+                    <SubmitForVerificationButton stageId={task.id} retentionHours={retentionHours()} revision={revision} />
+                  ) : null
+                }
+              >
+                <SubmissionTimeline stages={files.stages} showTitles={false} />
+              </Section>
+            </>
           ) : null}
 
           <Section title={`Comments${comments.length ? ` (${comments.length})` : ""}`}>

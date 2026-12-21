@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
 import { approveTask, updateTaskStatus } from "@/lib/actions/tasks";
 import { handoverWorkItem, markPublished, requestChanges, verifyPublication } from "@/lib/actions/workflow";
 
@@ -38,14 +39,14 @@ function ActionButton({ label, icon, run, success, variant = "outline" }: { labe
 }
 
 /** Stage owner: start, submit for review, or mark completed (existing status action; RLS + 067 guard decide). */
-export function StageOwnerActions({ stageId, status, retentionHours }: { stageId: string; status: string; retentionHours: number }) {
+export function StageOwnerActions({ stageId, status, retentionHours, revision }: { stageId: string; status: string; retentionHours: number; revision?: boolean }) {
   // 067: the owner may complete their own stage, directly or after submitting it for review.
   const complete = <ActionButton label="Mark completed" icon={<CheckCircle2 aria-hidden="true" />} variant="default" success="Stage completed" run={() => updateTaskStatus(stageId, "COMPLETED")} />;
   if (status === "TODO" || status === "BLOCKED") return <ActionButton label="Start" icon={<Play aria-hidden="true" />} success="Started" run={() => updateTaskStatus(stageId, "IN_PROGRESS")} />;
   if (status === "IN_PROGRESS")
     return (
       <span className="flex flex-wrap justify-end gap-1.5">
-        <SubmitForVerificationButton stageId={stageId} retentionHours={retentionHours} />
+        <SubmitForVerificationButton stageId={stageId} retentionHours={retentionHours} revision={revision} />
         {complete}
       </span>
     );
@@ -58,8 +59,55 @@ export function StageReviewActions({ stageId }: { stageId: string }) {
   return (
     <span className="flex flex-wrap gap-1.5">
       <ActionButton label="Approve" icon={<CheckCircle2 aria-hidden="true" />} success="Approved" run={() => approveTask(stageId)} />
-      <ActionButton label="Request changes" icon={<RotateCcw aria-hidden="true" />} success="Sent back for changes" run={() => requestChanges(stageId)} />
+      <RequestChangesButton stageId={stageId} />
     </span>
+  );
+}
+
+/** Reviewer: send back with optional feedback the owner sees in the revision history. */
+function RequestChangesButton({ stageId }: { stageId: string }) {
+  const [open, setOpen] = useState(false);
+  const [note, setNote] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [pending, start] = useTransition();
+  return (
+    <>
+      <Button size="sm" variant="outline" className="h-8" onClick={() => setOpen(true)}>
+        <RotateCcw aria-hidden="true" /> Request changes
+      </Button>
+      <Dialog open={open} onOpenChange={(o) => !pending && setOpen(o)}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>Request changes</DialogTitle>
+            <DialogDescription>The stage goes back to its owner. Your feedback appears in the submission history.</DialogDescription>
+          </DialogHeader>
+          <form
+            className="grid gap-4"
+            onSubmit={(e) => {
+              e.preventDefault();
+              setError(null);
+              start(async () => {
+                const r = await requestChanges(stageId, note.trim() || null);
+                if (!r.ok) return setError(r.error);
+                toast.success("Sent back for changes");
+                setNote("");
+                setOpen(false);
+              });
+            }}
+          >
+            {error ? <p role="alert" className="rounded-lg bg-destructive/10 px-3 py-2 text-sm text-destructive">{error}</p> : null}
+            <div className="grid gap-1.5">
+              <Label htmlFor={`fb-${stageId}`}>Feedback (optional)</Label>
+              <Textarea id={`fb-${stageId}`} value={note} onChange={(e) => setNote(e.target.value)} rows={4} maxLength={4000} placeholder="What should be changed?" />
+            </div>
+            <DialogFooter>
+              <Button type="button" variant="outline" onClick={() => setOpen(false)} disabled={pending}>Cancel</Button>
+              <Button type="submit" disabled={pending}>{pending ? <Loader2 className="animate-spin" /> : null}Send back</Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+    </>
   );
 }
 

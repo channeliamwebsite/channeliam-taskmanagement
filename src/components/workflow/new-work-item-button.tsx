@@ -70,6 +70,7 @@ export function NewWorkItemButton({
   const [stages, setStages] = useState<StageDraft[]>(STAGE_TEMPLATES[defaultType].map((s) => ({ ...s, assigneeId: "", dueDate: "" })));
   const [pubs, setPubs] = useState(emptyPubs);
   const [error, setError] = useState<string | null>(null);
+  const [addRefs, setAddRefs] = useState(true);
   const [pending, start] = useTransition();
 
   // Every active employee: someone from another department is given access to
@@ -112,7 +113,7 @@ export function NewWorkItemButton({
       setOpen(false);
       setTitle("");
       setDescription("");
-      router.push(`/workflow/${r.data.id}`);
+      router.push(`/workflow/${r.data.id}${addRefs ? "?references=1" : ""}`);
     });
   }
 
@@ -217,6 +218,11 @@ export function NewWorkItemButton({
                 </div>
               ))}
             </fieldset>
+
+            <label className="flex items-center gap-2 text-sm">
+              <input type="checkbox" checked={addRefs} onChange={(e) => setAddRefs(e.target.checked)} />
+              Add reference images and links after creating
+            </label>
 
             <DialogFooter>
               <Button type="button" variant="outline" onClick={() => setOpen(false)} disabled={pending}>Cancel</Button>

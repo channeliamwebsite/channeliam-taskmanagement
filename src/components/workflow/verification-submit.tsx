@@ -1,6 +1,6 @@
 "use client";
 
-import { ImagePlus, Link2, Loader2, RotateCw, Send, X } from "lucide-react";
+import { ImagePlus, Link2, Loader2, Paperclip, RotateCw, Send, X } from "lucide-react";
 import { useRef, useState, useTransition } from "react";
 import { toast } from "sonner";
 
@@ -8,11 +8,12 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { createClient } from "@/lib/supabase/client";
-import { discardUploads, submitForVerification } from "@/lib/actions/verification";
+import { addReferenceMaterials, discardUploads, submitForVerification } from "@/lib/actions/verification";
 import { MAX_ITEMS, VERIFICATION_BUCKET, cleanHttpsUrl, formatBytes, imagePath, imageProblem, type ImageMime, type SubmissionItem } from "@/lib/verification-attachments";
 
 type ImageRow = { key: string; file: File; preview: string; path: string; progress: number; state: "uploading" | "done" | "error"; error?: string; description: string };
 type LinkRow = { key: string; url: string; name: string; description: string };
+type Result = { ok: true } | { ok: false; error: string };
 
 /** Uploads straight to the private bucket with the user's session (storage RLS), reporting progress. */
 function uploadImage(path: string, file: File, onProgress: (pct: number) => void): Promise<void> {
@@ -36,31 +37,30 @@ function uploadImage(path: string, file: File, onProgress: (pct: number) => void
     });
 }
 
-/** Stage owner: send work for verification with optional images and https links. */
-export function SubmitForVerificationButton({ stageId, retentionHours }: { stageId: string; retentionHours: number }) {
-  const [open, setOpen] = useState(false);
+/**
+ * Images + https links picker shared by every attachment dialog. Images upload
+ * as soon as they are added (progress, retry, remove); `items()` returns what
+ * to send to the server; `reset(true)` removes uploaded-but-unsent images.
+ */
+function useAttachmentPicker(taskId: string) {
   const [images, setImages] = useState<ImageRow[]>([]);
   const [links, setLinks] = useState<LinkRow[]>([]);
   const [linkUrl, setLinkUrl] = useState("");
   const [linkName, setLinkName] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [dragging, setDragging] = useState(false);
-  const [pending, start] = useTransition();
   const input = useRef<HTMLInputElement>(null);
 
   const patch = (key: string, p: Partial<ImageRow>) => setImages((rows) => rows.map((r) => (r.key === key ? { ...r, ...p } : r)));
-
   const send = (row: ImageRow) => {
     patch(row.key, { state: "uploading", progress: 0, error: undefined });
     uploadImage(row.path, row.file, (progress) => patch(row.key, { progress }))
       .then(() => patch(row.key, { state: "done", progress: 100 }))
       .catch((e: Error) => patch(row.key, { state: "error", error: e.message }));
   };
-
   const addFiles = (files: FileList | File[]) => {
     setError(null);
-    const room = MAX_ITEMS - images.length - links.length;
-    const list = [...files].slice(0, Math.max(0, room));
+    const list = [...files].slice(0, Math.max(0, MAX_ITEMS - images.length - links.length));
     if (files.length > list.length) setError(`You can attach up to ${MAX_ITEMS} items.`);
     for (const file of list) {
       const problem = imageProblem(file);
@@ -68,18 +68,16 @@ export function SubmitForVerificationButton({ stageId, retentionHours }: { stage
         setError(`${file.name}: ${problem}`);
         continue;
       }
-      const row: ImageRow = { key: crypto.randomUUID(), file, preview: URL.createObjectURL(file), path: imagePath(stageId, file.type as ImageMime), progress: 0, state: "uploading", description: "" };
+      const row: ImageRow = { key: crypto.randomUUID(), file, preview: URL.createObjectURL(file), path: imagePath(taskId, file.type as ImageMime), progress: 0, state: "uploading", description: "" };
       setImages((rows) => [...rows, row]);
       send(row);
     }
   };
-
   const removeImage = (row: ImageRow) => {
     URL.revokeObjectURL(row.preview);
     setImages((rows) => rows.filter((r) => r.key !== row.key));
-    if (row.state !== "error") void discardUploads(stageId, [row.path]);
+    if (row.state !== "error") void discardUploads(taskId, [row.path]);
   };
-
   const addLink = () => {
     const url = cleanHttpsUrl(linkUrl);
     if (!url) return setError("Enter a valid https:// link.");
@@ -89,158 +87,215 @@ export function SubmitForVerificationButton({ stageId, retentionHours }: { stage
     setLinkName("");
     setError(null);
   };
-
   const reset = (discard: boolean) => {
     if (discard) {
       const paths = images.filter((r) => r.state !== "error").map((r) => r.path);
-      if (paths.length) void discardUploads(stageId, paths);
+      if (paths.length) void discardUploads(taskId, paths);
     }
     images.forEach((r) => URL.revokeObjectURL(r.preview));
     setImages([]);
     setLinks([]);
     setError(null);
   };
+  const items = (): SubmissionItem[] => [
+    ...images.map((r) => ({ kind: "IMAGE" as const, path: r.path, name: r.file.name, description: r.description || null })),
+    ...links.map((l) => ({ kind: "LINK" as const, url: l.url, name: l.name || null, description: l.description || null })),
+  ];
 
-  const uploading = images.some((r) => r.state === "uploading");
-  const failed = images.some((r) => r.state === "error");
+  const ui = (
+    <div className="grid gap-4">
+      {error ? <p role="alert" className="rounded-lg bg-destructive/10 px-3 py-2 text-sm text-destructive">{error}</p> : null}
+      <div
+        role="button"
+        tabIndex={0}
+        onClick={() => input.current?.click()}
+        onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && input.current?.click()}
+        onDragOver={(e) => {
+          e.preventDefault();
+          setDragging(true);
+        }}
+        onDragLeave={() => setDragging(false)}
+        onDrop={(e) => {
+          e.preventDefault();
+          setDragging(false);
+          addFiles(e.dataTransfer.files);
+        }}
+        className={`flex cursor-pointer flex-col items-center gap-1 rounded-lg border border-dashed px-4 py-6 text-center text-sm transition-colors ${dragging ? "border-primary bg-primary/5" : "border-border hover:bg-accent/40"}`}
+      >
+        <ImagePlus className="size-5 text-muted-foreground" aria-hidden="true" />
+        <span className="font-medium">Drop images here or click to choose</span>
+        <span className="text-xs text-muted-foreground">JPG, PNG or WebP · up to 10 MB each</span>
+        <input
+          ref={input}
+          type="file"
+          accept="image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp"
+          multiple
+          hidden
+          onChange={(e) => {
+            if (e.target.files) addFiles(e.target.files);
+            e.target.value = "";
+          }}
+        />
+      </div>
+      {images.length ? (
+        <ul className="grid gap-2">
+          {images.map((r) => (
+            <li key={r.key} className="grid grid-cols-[56px_1fr_auto] items-center gap-3 rounded-lg border border-border/70 p-2">
+              {/* eslint-disable-next-line @next/next/no-img-element -- local blob preview */}
+              <img src={r.preview} alt="" className="size-14 rounded object-cover" />
+              <div className="grid min-w-0 gap-1">
+                <span className="truncate text-sm font-medium">{r.file.name} <span className="text-xs font-normal text-muted-foreground">{formatBytes(r.file.size)}</span></span>
+                {r.state === "uploading" ? (
+                  <div className="h-1.5 overflow-hidden rounded bg-muted" aria-label={`Uploading ${r.progress}%`}>
+                    <div className="h-full bg-primary transition-all" style={{ width: `${r.progress}%` }} />
+                  </div>
+                ) : r.state === "error" ? (
+                  <span className="text-xs text-destructive">{r.error}</span>
+                ) : (
+                  <Input value={r.description} maxLength={500} placeholder="Description (optional)" onChange={(e) => patch(r.key, { description: e.target.value })} className="h-7 text-xs" />
+                )}
+              </div>
+              <span className="flex gap-1">
+                {r.state === "error" ? (
+                  <Button
+                    type="button"
+                    size="icon-sm"
+                    variant="ghost"
+                    aria-label={`Retry ${r.file.name}`}
+                    onClick={() => {
+                      // New path: a request that failed after storing would otherwise conflict.
+                      const next = { ...r, path: imagePath(taskId, r.file.type as ImageMime) };
+                      patch(r.key, { path: next.path });
+                      send(next);
+                    }}
+                  >
+                    <RotateCw aria-hidden="true" />
+                  </Button>
+                ) : null}
+                <Button type="button" size="icon-sm" variant="ghost" aria-label={`Remove ${r.file.name}`} onClick={() => removeImage(r)} disabled={r.state === "uploading"}>
+                  <X aria-hidden="true" />
+                </Button>
+              </span>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      <div className="grid gap-2">
+        <span className="text-sm font-medium">Links</span>
+        <div className="grid gap-2 sm:grid-cols-[1fr_1fr_auto]">
+          <Input value={linkUrl} onChange={(e) => setLinkUrl(e.target.value)} placeholder="https://" className="h-9" aria-label="Link URL" onKeyDown={(e) => e.key === "Enter" && (e.preventDefault(), addLink())} />
+          <Input value={linkName} onChange={(e) => setLinkName(e.target.value)} placeholder="Title (optional)" maxLength={200} className="h-9" aria-label="Link title" />
+          <Button type="button" variant="outline" className="h-9" onClick={addLink}>
+            <Link2 aria-hidden="true" /> Add
+          </Button>
+        </div>
+        {links.map((l) => (
+          <div key={l.key} className="grid grid-cols-[1fr_auto] items-center gap-2 rounded-lg border border-border/70 p-2">
+            <div className="grid min-w-0 gap-1">
+              <a href={l.url} target="_blank" rel="noopener noreferrer" className="truncate text-sm text-primary hover:underline">{l.name || l.url}</a>
+              <Input value={l.description} maxLength={500} placeholder="Description (optional)" onChange={(e) => setLinks((rows) => rows.map((x) => (x.key === l.key ? { ...x, description: e.target.value } : x)))} className="h-7 text-xs" />
+            </div>
+            <Button type="button" size="icon-sm" variant="ghost" aria-label="Remove link" onClick={() => setLinks((rows) => rows.filter((x) => x.key !== l.key))}>
+              <X aria-hidden="true" />
+            </Button>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
 
+  return {
+    ui,
+    items,
+    reset,
+    setError,
+    empty: images.length + links.length === 0,
+    uploading: images.some((r) => r.state === "uploading"),
+    failed: images.some((r) => r.state === "error"),
+  };
+}
+
+function AttachmentDialog(props: {
+  taskId: string;
+  trigger: { label: string; icon: React.ReactNode; variant?: "outline" | "default" };
+  title: string;
+  description: string;
+  submitLabel: string;
+  requireItems?: boolean;
+  defaultOpen?: boolean;
+  run: (items: SubmissionItem[]) => Promise<Result>;
+  success: string;
+}) {
+  const [open, setOpen] = useState(Boolean(props.defaultOpen));
+  const [pending, start] = useTransition();
+  const picker = useAttachmentPicker(props.taskId);
+  const close = () => {
+    picker.reset(true);
+    setOpen(false);
+  };
   const submit = () =>
     start(async () => {
-      setError(null);
-      const items: SubmissionItem[] = [
-        ...images.map((r) => ({ kind: "IMAGE" as const, path: r.path, name: r.file.name, description: r.description || null })),
-        ...links.map((l) => ({ kind: "LINK" as const, url: l.url, name: l.name || null, description: l.description || null })),
-      ];
-      const r = await submitForVerification(stageId, items);
-      if (!r.ok) return setError(r.error);
-      toast.success("Submitted for verification");
-      reset(false);
+      picker.setError(null);
+      const r = await props.run(picker.items());
+      if (!r.ok) return picker.setError(r.error);
+      toast.success(props.success);
+      picker.reset(false);
       setOpen(false);
     });
-
+  const blocked = pending || picker.uploading || picker.failed || (props.requireItems && picker.empty);
   return (
     <>
-      <Button size="sm" variant="outline" className="h-8" onClick={() => setOpen(true)}>
-        <Send aria-hidden="true" /> Submit for review
+      <Button size="sm" variant={props.trigger.variant ?? "outline"} className="h-8" onClick={() => setOpen(true)}>
+        {props.trigger.icon} {props.trigger.label}
       </Button>
-      <Dialog
-        open={open}
-        onOpenChange={(o) => {
-          if (pending) return;
-          if (!o) reset(true);
-          setOpen(o);
-        }}
-      >
+      <Dialog open={open} onOpenChange={(o) => (pending ? undefined : o ? setOpen(true) : close())}>
         <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-xl">
           <DialogHeader>
-            <DialogTitle>Send for verification</DialogTitle>
-            <DialogDescription>Attach final images and reference links (optional). Images stay available for {retentionHours} hours, then are deleted automatically; the verification history is kept.</DialogDescription>
+            <DialogTitle>{props.title}</DialogTitle>
+            <DialogDescription>{props.description}</DialogDescription>
           </DialogHeader>
-          <div className="grid gap-4">
-            {error ? <p role="alert" className="rounded-lg bg-destructive/10 px-3 py-2 text-sm text-destructive">{error}</p> : null}
-
-            <div
-              role="button"
-              tabIndex={0}
-              onClick={() => input.current?.click()}
-              onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && input.current?.click()}
-              onDragOver={(e) => {
-                e.preventDefault();
-                setDragging(true);
-              }}
-              onDragLeave={() => setDragging(false)}
-              onDrop={(e) => {
-                e.preventDefault();
-                setDragging(false);
-                addFiles(e.dataTransfer.files);
-              }}
-              className={`flex cursor-pointer flex-col items-center gap-1 rounded-lg border border-dashed px-4 py-6 text-center text-sm transition-colors ${dragging ? "border-primary bg-primary/5" : "border-border hover:bg-accent/40"}`}
-            >
-              <ImagePlus className="size-5 text-muted-foreground" aria-hidden="true" />
-              <span className="font-medium">Drop images here or click to choose</span>
-              <span className="text-xs text-muted-foreground">JPG, PNG or WebP · up to 10 MB each</span>
-              <input
-                ref={input}
-                type="file"
-                accept="image/jpeg,image/png,image/webp"
-                multiple
-                hidden
-                onChange={(e) => {
-                  if (e.target.files) addFiles(e.target.files);
-                  e.target.value = "";
-                }}
-              />
-            </div>
-
-            {images.length ? (
-              <ul className="grid gap-2">
-                {images.map((r) => (
-                  <li key={r.key} className="grid grid-cols-[56px_1fr_auto] items-center gap-3 rounded-lg border border-border/70 p-2">
-                    {/* eslint-disable-next-line @next/next/no-img-element -- local blob preview */}
-                    <img src={r.preview} alt="" className="size-14 rounded object-cover" />
-                    <div className="grid min-w-0 gap-1">
-                      <span className="truncate text-sm font-medium">{r.file.name} <span className="text-xs font-normal text-muted-foreground">{formatBytes(r.file.size)}</span></span>
-                      {r.state === "uploading" ? (
-                        <div className="h-1.5 overflow-hidden rounded bg-muted" aria-label={`Uploading ${r.progress}%`}>
-                          <div className="h-full bg-primary transition-all" style={{ width: `${r.progress}%` }} />
-                        </div>
-                      ) : r.state === "error" ? (
-                        <span className="text-xs text-destructive">{r.error}</span>
-                      ) : (
-                        <Input value={r.description} maxLength={500} placeholder="Description (optional)" onChange={(e) => patch(r.key, { description: e.target.value })} className="h-7 text-xs" />
-                      )}
-                    </div>
-                    <span className="flex gap-1">
-                      {r.state === "error" ? (
-                        <Button type="button" size="icon-sm" variant="ghost" aria-label={`Retry ${r.file.name}`} onClick={() => {
-                          // New path: a request that failed after storing would otherwise conflict.
-                          const next = { ...r, path: imagePath(stageId, r.file.type as ImageMime) };
-                          patch(r.key, { path: next.path });
-                          send(next);
-                        }}>
-                          <RotateCw aria-hidden="true" />
-                        </Button>
-                      ) : null}
-                      <Button type="button" size="icon-sm" variant="ghost" aria-label={`Remove ${r.file.name}`} onClick={() => removeImage(r)} disabled={r.state === "uploading"}>
-                        <X aria-hidden="true" />
-                      </Button>
-                    </span>
-                  </li>
-                ))}
-              </ul>
-            ) : null}
-
-            <div className="grid gap-2">
-              <span className="text-sm font-medium">Reference links</span>
-              <div className="grid gap-2 sm:grid-cols-[1fr_1fr_auto]">
-                <Input value={linkUrl} onChange={(e) => setLinkUrl(e.target.value)} placeholder="https://" className="h-9" aria-label="Link URL" onKeyDown={(e) => e.key === "Enter" && (e.preventDefault(), addLink())} />
-                <Input value={linkName} onChange={(e) => setLinkName(e.target.value)} placeholder="Title (optional)" maxLength={200} className="h-9" aria-label="Link title" />
-                <Button type="button" variant="outline" className="h-9" onClick={addLink}>
-                  <Link2 aria-hidden="true" /> Add
-                </Button>
-              </div>
-              {links.map((l) => (
-                <div key={l.key} className="grid grid-cols-[1fr_auto] items-center gap-2 rounded-lg border border-border/70 p-2">
-                  <div className="grid min-w-0 gap-1">
-                    <a href={l.url} target="_blank" rel="noopener noreferrer" className="truncate text-sm text-primary hover:underline">{l.name || l.url}</a>
-                    <Input value={l.description} maxLength={500} placeholder="Description (optional)" onChange={(e) => setLinks((rows) => rows.map((x) => (x.key === l.key ? { ...x, description: e.target.value } : x)))} className="h-7 text-xs" />
-                  </div>
-                  <Button type="button" size="icon-sm" variant="ghost" aria-label="Remove link" onClick={() => setLinks((rows) => rows.filter((x) => x.key !== l.key))}>
-                    <X aria-hidden="true" />
-                  </Button>
-                </div>
-              ))}
-            </div>
-          </div>
+          {picker.ui}
           <DialogFooter>
-            <Button type="button" variant="outline" disabled={pending} onClick={() => (reset(true), setOpen(false))}>Cancel</Button>
-            <Button type="button" disabled={pending || uploading || failed} onClick={submit}>
-              {pending || uploading ? <Loader2 className="animate-spin" /> : <Send aria-hidden="true" />}
-              {uploading ? "Uploading…" : failed ? "Retry or remove failed uploads" : "Submit for review"}
+            <Button type="button" variant="outline" disabled={pending} onClick={close}>Cancel</Button>
+            <Button type="button" disabled={blocked} onClick={submit}>
+              {pending || picker.uploading ? <Loader2 className="animate-spin" /> : null}
+              {picker.uploading ? "Uploading…" : picker.failed ? "Retry or remove failed uploads" : props.submitLabel}
             </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
     </>
+  );
+}
+
+/** Stage owner: send work (first time or after changes were requested) for verification. */
+export function SubmitForVerificationButton({ stageId, retentionHours, revision }: { stageId: string; retentionHours: number; revision?: boolean }) {
+  return (
+    <AttachmentDialog
+      taskId={stageId}
+      trigger={{ label: revision ? "Resubmit for review" : "Submit for review", icon: <Send aria-hidden="true" /> }}
+      title={revision ? "Send revised work for verification" : "Send for verification"}
+      description={`Attach your final images and links (optional). Images stay available for ${retentionHours} hours, then are deleted automatically; the submission history is kept.`}
+      submitLabel={revision ? "Resubmit for review" : "Submit for review"}
+      run={(items) => submitForVerification(stageId, items)}
+      success="Submitted for verification"
+    />
+  );
+}
+
+/** Admin / Operational Manager: add reference images and links to a workflow item. */
+export function AddReferenceButton({ itemId, retentionHours, defaultOpen }: { itemId: string; retentionHours: number; defaultOpen?: boolean }) {
+  return (
+    <AttachmentDialog
+      taskId={itemId}
+      trigger={{ label: "Add reference", icon: <Paperclip aria-hidden="true" /> }}
+      title="Add reference materials"
+      description={`Images and links every stage owner on this item can see. Images stay available for ${retentionHours} hours.`}
+      submitLabel="Add to references"
+      requireItems
+      defaultOpen={defaultOpen}
+      run={(items) => addReferenceMaterials(itemId, items)}
+      success="Reference materials added"
+    />
   );
 }

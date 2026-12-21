@@ -88,6 +88,16 @@ set local request.jwt.claims to '{"sub":"f1000000-0000-4000-8000-000000000001","
 select is((select count(*)::int from public.task_attachments where kind in ('IMAGE', 'LINK')), 2, 'admin sees the submission');
 set local request.jwt.claims to '{"sub":"f1000000-0000-4000-8000-000000000004","role":"authenticated"}';
 select is((select count(*)::int from public.task_attachments where kind in ('IMAGE', 'LINK')), 2, 'operational manager sees the submission');
+
+-- Reference materials live on the work item: coordinators add, stage owners read.
+set local request.jwt.claims to '{"sub":"f1000000-0000-4000-8000-000000000001","role":"authenticated"}';
+select is((select public.add_verification_attachments((select v from ids where k = 'item'), gen_random_uuid(),
+  '[{"kind":"LINK","url":"https://brief.example.com/ref","name":"Brief"}]'::jsonb)), 1, 'admin adds a reference link to the item');
+set local request.jwt.claims to '{"sub":"f1000000-0000-4000-8000-000000000002","role":"authenticated"}';
+select throws_ok(format($$ select public.add_verification_attachments(%L, gen_random_uuid(), '[{"kind":"LINK","url":"https://a.com"}]') $$,
+  (select v from ids where k = 'item')), '42501', null, 'a stage owner cannot add reference materials');
+select is((select count(*)::int from public.task_attachments where task_id = (select v from ids where k = 'item')), 1,
+  'the stage owner can read the item references');
 reset role;
 
 -- ---------------------------------------------------------------------------

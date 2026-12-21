@@ -3,6 +3,7 @@
 import { refresh } from "@/lib/refresh-all";
 
 import { isPriority, type Priority } from "@/lib/domain";
+import { FEEDBACK_PREFIX } from "@/lib/verification-attachments";
 import { isDestination, isStageKind, isWorkflowType, type Destination, type StageKind, type WorkflowType } from "@/lib/workflow";
 
 import { NOT_PERMITTED, cleanText, dbError, fail, getActor, isUuid, ok, parseDate, resolveDefaultProjectId, type ActionResult } from "./shared";
@@ -117,14 +118,22 @@ export async function addStage(itemId: string, stage: { title: string; kind: Sta
   return ok();
 }
 
-/** Reviewer sends a submitted stage back (IN_REVIEW -> IN_PROGRESS); recorded as a revision in status history. */
-export async function requestChanges(stageId: string): Promise<ActionResult> {
+/**
+ * Reviewer sends a submitted stage back (IN_REVIEW -> IN_PROGRESS); recorded as a
+ * revision in status history. Optional feedback is saved as a task comment.
+ */
+export async function requestChanges(stageId: string, feedback?: string | null): Promise<ActionResult> {
   const actor = await writer();
   if (!actor.ok) return actor;
   if (!isUuid(stageId) || actor.profile.role === "INDIVIDUAL") return fail(NOT_PERMITTED);
   const { data, error } = await actor.supabase.from("tasks").update({ status: "IN_PROGRESS" }).eq("id", stageId).eq("status", "IN_REVIEW").select("id");
   if (error) return fail(dbError(error, "Could not request changes."));
   if (!data.length) return fail("This stage is no longer awaiting review.");
+  const note = cleanText(feedback, 4000);
+  if (note) {
+    const { error: noteError } = await actor.supabase.from("task_comments").insert({ task_id: stageId, user_id: actor.userId, comment: FEEDBACK_PREFIX + note });
+    if (noteError) console.error("Feedback comment failed", noteError);
+  }
   refresh();
   return ok();
 }

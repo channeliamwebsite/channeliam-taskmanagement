@@ -77,7 +77,7 @@ select is((select public.add_verification_attachments((select v from ids where k
   json_build_array(
     json_build_object('kind', 'IMAGE', 'path', (select v from ids where k = 'stage') || '/' || (select v from ids where k = 'obj') || '.png', 'name', 'poster.png', 'description', 'final'),
     json_build_object('kind', 'LINK', 'url', 'https://drive.example.com/f', 'name', 'Drive'))::jsonb)), 2, 'owner attaches an image and a link');
-select is((select format('%s|%s|%s', kind, file_size, expires_at between now() + interval '11 hours' and now() + interval '13 hours')
+select is((select format('%s|%s|%s', kind, file_size, (expires_at between now() + interval '11 hours' and now() + interval '13 hours')::text)
   from public.task_attachments where kind = 'IMAGE'), 'IMAGE|1024|true', 'image row records size and a 12 h expiry');
 select is((select count(*)::int from storage.objects where bucket_id = 'verification-attachments'), 2, 'the stage owner can read objects of their task');
 select throws_ok($$ select * from public.verification_cleanup_candidates() $$, '42501', null, 'employees cannot run the cleanup query');

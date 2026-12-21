@@ -7,6 +7,8 @@ export const MAX_ITEMS = 20;
 export const IMAGE_TYPES = { "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp" } as const;
 export type ImageMime = keyof typeof IMAGE_TYPES;
 export const DEFAULT_RETENTION_HOURS = 12;
+/** Marks a task comment as reviewer feedback for a send-back (shown in the revision history). */
+export const FEEDBACK_PREFIX = "Changes requested: ";
 
 export type SubmissionItem =
   | { kind: "IMAGE"; path: string; name: string; description?: string | null }

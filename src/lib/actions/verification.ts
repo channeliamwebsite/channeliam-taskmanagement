@@ -1,5 +1,6 @@
 "use server";
 
+import { refresh } from "@/lib/refresh-all";
 import { supabaseAttachmentStorage } from "@/lib/attachment-storage";
 import { retentionHours, validateSubmission } from "@/lib/verification-attachments";
 
@@ -68,4 +69,30 @@ export async function getAttachmentUrl(attachmentId: string, download: boolean):
   const url = await supabaseAttachmentStorage(actor.supabase).signedUrl(row.storage_path, 120, download ? row.file_name : undefined);
   if (!url) return fail("This attachment is no longer available.");
   return ok({ url });
+}
+
+/**
+ * Admin / Operational Manager: reference images and links on a workflow item
+ * (the root task). Stage owners read them through task access (ancestors).
+ * The database re-checks role, access, ownership, type and size.
+ */
+export async function addReferenceMaterials(itemId: string, items: unknown): Promise<ActionResult> {
+  const actor = await getActor();
+  if (!actor.ok) return actor;
+  if (actor.profile.role !== "ADMIN" && actor.profile.role !== "OPERATIONAL_MANAGER") return fail(NOT_PERMITTED);
+  if (!isUuid(itemId)) return fail("Invalid item.");
+  const parsed = validateSubmission(itemId, items);
+  if (!parsed.ok) return fail(parsed.error);
+  if (!parsed.items.length) return fail("Add at least one image or link.");
+  const { data: item } = await actor.supabase.from("tasks").select("id").eq("id", itemId).neq("workflow_type", "NONE").is("parent_task_id", null).maybeSingle();
+  if (!item) return fail(NOT_PERMITTED);
+  const { error } = await actor.supabase.rpc("add_verification_attachments", {
+    p_task: itemId,
+    p_submission: crypto.randomUUID(),
+    p_items: parsed.items,
+    p_retention_hours: retentionHours(),
+  });
+  if (error) return fail(dbError(error, "Could not save the reference materials."));
+  refresh();
+  return ok();
 }

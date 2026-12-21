@@ -32,7 +32,7 @@ export type MemberOption = { userId: string; name: string; departmentId: string 
 export type ProjectOption = { id: string; name: string; clientName: string | null; workspaceId: string; workspaceName: string };
 export type DepartmentOption = { id: string; code: "NEWS" | "CREATIVE" | "DIGITAL"; name: string };
 
-type StageDraft = { kind: StageKind; title: string; assigneeId: string; dueDate: string };
+type StageDraft = { kind: StageKind; title: string; assigneeId: string; dueDate: string; scheduledAt?: string; platforms?: Destination[] };
 type PubDraft = { enabled: boolean; assigneeId: string; scheduledAt: string };
 
 const emptyPubs = (): Record<Destination, PubDraft> => ({
@@ -70,6 +70,7 @@ export function NewWorkItemButton({
   const [stages, setStages] = useState<StageDraft[]>(STAGE_TEMPLATES[defaultType].map((s) => ({ ...s, assigneeId: "", dueDate: "" })));
   const [pubs, setPubs] = useState(emptyPubs);
   const [error, setError] = useState<string | null>(null);
+  const [addRefs, setAddRefs] = useState(true);
   const [pending, start] = useTransition();
 
   // Every active employee: someone from another department is given access to
@@ -88,8 +89,16 @@ export function NewWorkItemButton({
     setError(null);
     if (!title.trim()) return setError("Title is required.");
     if (!projectId) return setError("Choose a client project.");
-    if (stages.some((s) => !s.title.trim() || !s.assigneeId)) return setError("Every stage needs a title and an owner.");
-    const chosen = DESTINATIONS.filter((d) => pubs[d].enabled);
+    // "Posting" rows are not production stages: they become the publishing plan
+    // (one publication per platform, same publisher and time), as before.
+    const posting = stages.filter((s) => s.kind === "PUBLISHING");
+    const production = stages.filter((s) => s.kind !== "PUBLISHING");
+    if (posting.length > 1) return setError("Add one Posting stage; choose all its platforms in it.");
+    if (posting[0] && !posting[0].platforms?.length) return setError("Choose at least one platform for Posting.");
+    if (production.some((s) => !s.title.trim() || !s.assigneeId)) return setError("Every stage needs a title and an owner.");
+    const chosen = posting[0] ? DESTINATIONS.filter((d) => posting[0].platforms!.includes(d)) : DESTINATIONS.filter((d) => pubs[d].enabled);
+    const pubOf = (d: Destination) =>
+      posting[0] ? { assigneeId: posting[0].assigneeId, scheduledAt: posting[0].scheduledAt ?? "" } : { assigneeId: pubs[d].assigneeId, scheduledAt: pubs[d].scheduledAt };
     start(async () => {
       const r = await createWorkItem({
         workflowType: type,
@@ -100,11 +109,11 @@ export function NewWorkItemButton({
         departmentId: departments.find((d) => d.code === DEPARTMENT_FOR_WORKFLOW[type])?.id ?? null,
         priority,
         dueDate: dueDate || null,
-        stages: stages.map((s) => ({ title: s.title, kind: s.kind, assigneeId: s.assigneeId, departmentId: deptOf(s.assigneeId), dueDate: s.dueDate || null })),
+        stages: production.map((s) => ({ title: s.title, kind: s.kind, assigneeId: s.assigneeId, departmentId: deptOf(s.assigneeId), dueDate: s.dueDate || null })),
         publications: chosen.map((d) => ({
           destination: d,
-          assigneeId: pubs[d].assigneeId || null,
-          scheduledAt: pubs[d].scheduledAt ? new Date(pubs[d].scheduledAt).toISOString() : null,
+          assigneeId: pubOf(d).assigneeId || null,
+          scheduledAt: pubOf(d).scheduledAt ? new Date(pubOf(d).scheduledAt).toISOString() : null,
         })),
       });
       if (!r.ok) return setError(r.error);
@@ -112,7 +121,7 @@ export function NewWorkItemButton({
       setOpen(false);
       setTitle("");
       setDescription("");
-      router.push(`/workflow/${r.data.id}`);
+      router.push(`/workflow/${r.data.id}${addRefs ? "?references=1" : ""}`);
     });
   }
 
@@ -181,30 +190,64 @@ export function NewWorkItemButton({
 
             <fieldset className="grid gap-2 rounded-lg border border-border/70 p-3">
               <legend className="px-1 text-sm font-medium">Production stages (parallel)</legend>
-              {stages.map((s, i) => (
-                <div key={i} className="grid gap-2 sm:grid-cols-[8rem_1fr_1fr_8.5rem_auto] sm:items-center">
-                  <NativeSelect value={s.kind} aria-label="Stage type" className="h-9"
-                    onChange={(e) => setStages((all) => all.map((x, j) => (j === i ? { ...x, kind: e.target.value as StageKind } : x)))}>
-                    {STAGE_KINDS.filter((k) => k !== "PUBLISHING").map((k) => <option key={k} value={k}>{STAGE_LABELS[k]}</option>)}
-                  </NativeSelect>
-                  <Input value={s.title} aria-label="Stage title" placeholder="e.g. Poster, Reel" className="h-9" maxLength={200}
-                    onChange={(e) => setStages((all) => all.map((x, j) => (j === i ? { ...x, title: e.target.value } : x)))} />
-                  {people(s.assigneeId, (v) => setStages((all) => all.map((x, j) => (j === i ? { ...x, assigneeId: v } : x))), "Stage owner")}
-                  <Input type="date" value={s.dueDate} aria-label="Stage due date" className="h-9"
-                    onChange={(e) => setStages((all) => all.map((x, j) => (j === i ? { ...x, dueDate: e.target.value } : x)))} />
-                  <Button type="button" variant="ghost" size="sm" aria-label="Remove stage" onClick={() => setStages((all) => all.filter((_, j) => j !== i))}>
-                    <Trash2 aria-hidden="true" />
-                  </Button>
-                </div>
-              ))}
+              {stages.map((s, i) => {
+                const set = (p: Partial<StageDraft>) => setStages((all) => all.map((x, j) => (j === i ? { ...x, ...p } : x)));
+                const posting = s.kind === "PUBLISHING";
+                const platforms = s.platforms ?? [];
+                const all = platforms.length === DESTINATIONS.length;
+                return (
+                  <div key={i} className="grid gap-2">
+                    <div className="grid gap-2 sm:grid-cols-[8rem_1fr_1fr_8.5rem_auto] sm:items-center">
+                      <NativeSelect value={s.kind} aria-label="Stage type" className="h-9"
+                        onChange={(e) => {
+                          const kind = e.target.value as StageKind;
+                          set(kind === "PUBLISHING" ? { kind, title: "Posting", platforms: s.platforms ?? [...DESTINATIONS] } : { kind });
+                        }}>
+                        {STAGE_KINDS.filter((k) => k !== "PUBLISHING").map((k) => <option key={k} value={k}>{STAGE_LABELS[k]}</option>)}
+                        <option value="PUBLISHING">Posting</option>
+                      </NativeSelect>
+                      {posting ? (
+                        <span className="text-sm text-muted-foreground">Posting · {all ? "All platforms" : `${platforms.length} platform${platforms.length === 1 ? "" : "s"}`}</span>
+                      ) : (
+                        <Input value={s.title} aria-label="Stage title" placeholder="e.g. Poster, Reel" className="h-9" maxLength={200} onChange={(e) => set({ title: e.target.value })} />
+                      )}
+                      {people(s.assigneeId, (v) => set({ assigneeId: v }), posting ? "Publisher" : "Stage owner", posting)}
+                      {posting ? (
+                        <Input type="datetime-local" value={s.scheduledAt ?? ""} aria-label="Posting time" className="h-9" onChange={(e) => set({ scheduledAt: e.target.value })} />
+                      ) : (
+                        <Input type="date" value={s.dueDate} aria-label="Stage due date" className="h-9" onChange={(e) => set({ dueDate: e.target.value })} />
+                      )}
+                      <Button type="button" variant="ghost" size="sm" aria-label="Remove stage" onClick={() => setStages((rows) => rows.filter((_, j) => j !== i))}>
+                        <Trash2 aria-hidden="true" />
+                      </Button>
+                    </div>
+                    {posting ? (
+                      <div className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-lg bg-surface/60 px-3 py-2 text-sm">
+                        <label className="flex items-center gap-2 font-medium">
+                          <input type="checkbox" checked={all} onChange={(e) => set({ platforms: e.target.checked ? [...DESTINATIONS] : [] })} />
+                          All platforms
+                        </label>
+                        {DESTINATIONS.map((d) => (
+                          <label key={d} className="flex items-center gap-2">
+                            <input type="checkbox" checked={platforms.includes(d)}
+                              onChange={(e) => set({ platforms: e.target.checked ? [...platforms, d] : platforms.filter((x) => x !== d) })} />
+                            <PlatformLabel destination={d} />
+                          </label>
+                        ))}
+                      </div>
+                    ) : null}
+                  </div>
+                );
+              })}
               <Button type="button" variant="outline" size="sm" className="w-fit"
                 onClick={() => setStages((all) => [...all, { kind: "CREATIVE", title: "", assigneeId: "", dueDate: "" }])}>
                 <Plus aria-hidden="true" /> Add stage
               </Button>
             </fieldset>
 
+            {stages.some((s) => s.kind === "PUBLISHING") ? null : (
             <fieldset className="grid gap-2 rounded-lg border border-border/70 p-3">
-              <legend className="px-1 text-sm font-medium">Publishing (created automatically after approval)</legend>
+              <legend className="px-1 text-sm font-medium">Publishing per platform (or add a Posting stage above)</legend>
               {DESTINATIONS.map((d) => (
                 <div key={d} className="grid gap-2 sm:grid-cols-[9rem_1fr_13rem] sm:items-center">
                   <label className="flex items-center gap-2 text-sm">
@@ -217,6 +260,12 @@ export function NewWorkItemButton({
                 </div>
               ))}
             </fieldset>
+            )}
+
+            <label className="flex items-center gap-2 text-sm">
+              <input type="checkbox" checked={addRefs} onChange={(e) => setAddRefs(e.target.checked)} />
+              Add reference images and links after creating
+            </label>
 
             <DialogFooter>
               <Button type="button" variant="outline" onClick={() => setOpen(false)} disabled={pending}>Cancel</Button>

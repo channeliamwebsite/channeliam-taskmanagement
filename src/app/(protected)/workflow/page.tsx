@@ -15,6 +15,7 @@ import { retentionHours } from "@/lib/verification-attachments";
 import { DESTINATION_LABELS, PIPELINE_LABELS, STAGE_LABELS, WORKFLOW_LABELS, type PipelineStage, type WorkflowType } from "@/lib/workflow";
 
 import { getPageContext } from "../_components/context";
+import { countAttachments } from "@/lib/data/verification";
 import { WorkItemRow, canCoordinate, loadFormOptions } from "./_shared";
 
 export const metadata: Metadata = { title: "Workflow" };
@@ -53,6 +54,8 @@ export default async function WorkflowPage({ searchParams }: PageProps<"/workflo
                       {s.dueDate ? ` · due ${formatDate(s.dueDate)}` : ""}
                     </span>
                     <span className="font-medium hover:underline">{s.title}</span>
+                    {s.parentBrief ? <span className="line-clamp-2 block text-sm text-muted-foreground whitespace-pre-line">{s.parentBrief}</span> : null}
+                    {s.references ? <span className="block text-xs text-info-foreground">{s.references} reference{s.references === 1 ? "" : "s"} from the coordinator</span> : null}
                   </Link>
                   <span className="flex items-center gap-2">
                     {s.publication ? <PlatformIcon destination={s.publication.destination} className="size-5" /> : null}
@@ -75,6 +78,7 @@ export default async function WorkflowPage({ searchParams }: PageProps<"/workflo
   const tab = TABS.find((t) => t.key === params.dept) ?? TABS[0]!;
   const coordinator = canCoordinate(session);
   const [items, options] = await Promise.all([listWorkItems({ type: tab.type }), coordinator ? loadFormOptions() : null]);
+  const files = await countAttachments(items.flatMap((i) => [i.id, ...i.stages.map((s) => s.id)]));
   const counts = new Map<PipelineStage, number>();
   for (const i of items) counts.set(i.pipeline, (counts.get(i.pipeline) ?? 0) + 1);
   const stageFilter = ORDER.find((s) => s.toLowerCase() === params.stage);
@@ -125,7 +129,7 @@ export default async function WorkflowPage({ searchParams }: PageProps<"/workflo
           <p className="py-6 text-center text-sm text-muted-foreground">Nothing here{stageFilter ? " at this stage" : " yet"}.</p>
         ) : (
           <ul className="-mx-4 -my-4 divide-y divide-border/70 sm:-mx-5 sm:-my-5">
-            {visible.map((i) => <WorkItemRow key={i.id} item={i} />)}
+            {visible.map((i) => <WorkItemRow key={i.id} item={i} references={files.get(i.id) ?? 0} submissions={i.stages.reduce((n, s) => n + (files.get(s.id) ?? 0), 0)} />)}
           </ul>
         )}
       </Section>

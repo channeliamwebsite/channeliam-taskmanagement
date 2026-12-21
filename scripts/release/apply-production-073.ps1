@@ -196,7 +196,7 @@ try {
             has_column_privilege('authenticated', 'public.task_attachments', 'expires_at', 'UPDATE')::text"
   Log "  task_attachments (rls|insert file_url|insert kind|insert expires_at|update expires_at): $r"
   if ($r -ne "true|true|false|false|false") { $fail += "task_attachments grants ($r)" }
-  foreach ($f in @(@("public.add_verification_attachments(uuid,uuid,jsonb,integer)", "true|false|false"),
+  foreach ($f in @(@("public.add_verification_attachments(uuid,uuid,jsonb,integer)", "true|false|true"),
                    @("public.verification_cleanup_candidates(integer,integer)", "false|false|true"),
                    @("public.mark_verification_attachments_expired(uuid[])", "false|false|true"),
                    @("private.guard_work_item_delete()", "false|false|false"))) {

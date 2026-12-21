@@ -1,10 +1,12 @@
 import { CheckSquare, Sun } from "lucide-react";
 import type { Metadata } from "next";
-import type { ReactNode } from "react";
+import { Suspense, type ReactNode } from "react";
 import Link from "next/link";
 
 import { PriorityBadge, ProgressBar, StatusBadge } from "@/components/app/badges";
 import { PageHeader, Section } from "@/components/app/page-header";
+import { TodayAttendance } from "@/components/attendance/today-attendance";
+import { Skeleton } from "@/components/ui/skeleton";
 import { CompactTaskList, ProjectProgressList } from "@/components/dashboard/widgets";
 import { ProjectFormButton } from "@/components/projects/project-form-dialog";
 import { ApproveTaskButton } from "@/components/tasks/approve-task-button";
@@ -267,6 +269,11 @@ export default async function DashboardPage({ searchParams }: PageProps<"/dashbo
           </div>
         }
       />
+      <Suspense fallback={<Skeleton className="mb-6 h-40 rounded-xl" />}>
+        <div className="mb-6">
+          <TodayAttendance session={session} workspace={workspace} />
+        </div>
+      </Suspense>
       {team ? (
         <Section title={`Today — employee progress (${team.rows.length})`} className="mb-6">
           <TeamTodayPanel rows={team.rows} tasksByUser={team.tasksByUser} totals={team.totals} today={team.today} />
@@ -449,6 +456,11 @@ function AdminDashboard({
           </div>
         }
       />
+      <Suspense fallback={<Skeleton className="mb-6 h-40 rounded-xl" />}>
+        <div className="mb-6">
+          <TodayAttendance session={session} workspace={workspace} />
+        </div>
+      </Suspense>
 
 
       {awaitingReview.length ? (

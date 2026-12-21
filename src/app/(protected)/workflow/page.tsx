@@ -11,6 +11,7 @@ import { MarkPublishedButton, StageOwnerActions } from "@/components/workflow/wo
 import { listMyStages, listWorkItems } from "@/lib/data/workflow";
 import { formatDate } from "@/lib/domain";
 import { cn } from "@/lib/utils";
+import { retentionHours } from "@/lib/verification-attachments";
 import { DESTINATION_LABELS, PIPELINE_LABELS, STAGE_LABELS, WORKFLOW_LABELS, type PipelineStage, type WorkflowType } from "@/lib/workflow";
 
 import { getPageContext } from "../_components/context";
@@ -59,7 +60,7 @@ export default async function WorkflowPage({ searchParams }: PageProps<"/workflo
                     {s.publication && !s.publication.publishedAt && s.status !== "COMPLETED" ? (
                       <MarkPublishedButton publicationId={s.publication.id} destination={DESTINATION_LABELS[s.publication.destination]} />
                     ) : s.stageKind !== "PUBLISHING" ? (
-                      <StageOwnerActions stageId={s.id} status={s.status} />
+                      <StageOwnerActions stageId={s.id} status={s.status} retentionHours={retentionHours()} />
                     ) : null}
                   </span>
                 </li>

@@ -125,6 +125,15 @@ const SAFE_DB_MESSAGES = [
   // GPS check-in (071)
   "Super Admin oversees attendance and does not check in",
   "Choose weekdays from Sunday to Saturday",
+  // Verification attachments + work item delete guard (073)
+  "Only the people working on this task can attach files",
+  "Attach between 1 and 20 items",
+  "Invalid image path",
+  "Uploaded image not found",
+  "Images must be JPG, PNG or WebP and at most 10 MB",
+  "Descriptions are limited to 500 characters",
+  "Links must be valid https:// URLs",
+  "has work history and cannot be deleted",
 ];
 
 /**

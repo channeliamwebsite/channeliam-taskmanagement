@@ -11,6 +11,10 @@ import { AssigneesPanel, ProgressControl, TaskHeaderActions } from "@/components
 import { ScheduleInput } from "@/components/tasks/schedule-input";
 import { TaskList } from "@/components/tasks/task-list";
 import { TaskStatusSelect } from "@/components/tasks/task-status-select";
+import { VerificationAttachments } from "@/components/workflow/verification-attachments";
+import { SubmitForVerificationButton } from "@/components/workflow/verification-submit";
+import { listVerificationAttachments } from "@/lib/data/verification";
+import { retentionHours } from "@/lib/verification-attachments";
 import { getParentCandidates, getTask, getTaskAncestors, getTaskComments, toTaskRows, assignedAtOf, priorityTargetInfo } from "@/lib/data/tasks";
 import { getWorkspaceMembers } from "@/lib/data/workspace";
 import { hasDerivedProgress, taskProgress } from "@/lib/progress";
@@ -42,6 +46,8 @@ export default async function TaskPage({ params }: PageProps<"/tasks/[taskId]">)
     getTaskAncestors(task.parentTaskId),
   ]);
   const parent = ancestors.at(-1) ?? null;
+  // Workflow stages (063): verification images and links (073).
+  const attachments = task.stageKind ? await listVerificationAttachments([task.id]) : [];
 
   const memberOptions = members.map((m) => ({
     userId: m.userId,
@@ -149,6 +155,19 @@ export default async function TaskPage({ params }: PageProps<"/tasks/[taskId]">)
               <EmptyState icon={ListTree} title="No subtasks" description="Break this task into smaller steps." className="py-6" />
             )}
           </Section>
+
+          {task.stageKind ? (
+            <Section
+              title="Verification files"
+              action={
+                task.status === "IN_PROGRESS" && canUpdateStatus && session.profile.role !== "SUPER_ADMIN" && task.assignees.some((a) => a.userId === session.user.id) ? (
+                  <SubmitForVerificationButton stageId={task.id} retentionHours={retentionHours()} />
+                ) : null
+              }
+            >
+              <VerificationAttachments attachments={attachments} stageTitles={{ [task.id]: task.title }} />
+            </Section>
+          ) : null}
 
           <Section title={`Comments${comments.length ? ` (${comments.length})` : ""}`}>
             <TaskComments

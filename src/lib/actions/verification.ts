@@ -2,7 +2,8 @@
 
 import { refresh } from "@/lib/refresh-all";
 import { supabaseAttachmentStorage } from "@/lib/attachment-storage";
-import { retentionHours, validateSubmission } from "@/lib/verification-attachments";
+import { isExpired, retentionHours, validateSubmission } from "@/lib/verification-attachments";
+import { cleanWriting, encodeWriting } from "@/lib/workflow-workspace";
 
 import { NOT_PERMITTED, dbError, fail, getActor, isUuid, ok, type ActionResult } from "./shared";
 import { updateTaskStatus } from "./tasks";
@@ -36,8 +37,62 @@ export async function submitForVerification(stageId: string, items: unknown): Pr
   const status = await updateTaskStatus(stageId, "IN_REVIEW");
   if (!status.ok && parsed.items.length) {
     await actor.supabase.from("task_attachments").delete().eq("task_id", stageId).eq("submission_id", submission);
-    const paths = parsed.items.flatMap((i) => (i.kind === "IMAGE" ? [i.path] : []));
+    const paths = parsed.items.flatMap((i) => (i.kind !== "LINK" ? [i.path] : []));
     await supabaseAttachmentStorage(actor.supabase).remove(paths);
+  }
+  return status;
+}
+
+/**
+ * Writing stage (074): submits headline / caption / description for review.
+ * Stored as a comment on the stage (permanent, visible to every workflow
+ * participant through 074's read policies), then the same IN_PROGRESS ->
+ * IN_REVIEW transition as any submission. Only the stage's own assignee may
+ * submit; on a failed status change the comment is removed again.
+ */
+export async function submitWriting(stageId: string, input: unknown, items: unknown = []): Promise<ActionResult> {
+  const actor = await getActor();
+  if (!actor.ok) return actor;
+  if (actor.profile.role === "SUPER_ADMIN") return fail("Super Admin is read-only.");
+  if (!isUuid(stageId)) return fail("Invalid task.");
+  const writing = cleanWriting(input);
+  if (!writing.ok) return fail(writing.error);
+  const parsed = validateSubmission(stageId, items);
+  if (!parsed.ok) return fail(parsed.error);
+
+  const { data: stage } = await actor.supabase
+    .from("tasks")
+    .select("id, stage_kind, status, assignees:task_assignees!task_assignees_task_id_fkey(user_id)")
+    .eq("id", stageId)
+    .maybeSingle();
+  const assignees = (stage?.assignees ?? []) as { user_id: string }[];
+  if (!stage || stage.stage_kind !== "WRITING" || !assignees.some((a) => a.user_id === actor.userId)) return fail(NOT_PERMITTED);
+  if (stage.status !== "IN_PROGRESS") return fail("Start the stage (In progress) before submitting writing.");
+
+  const { data: note, error } = await actor.supabase
+    .from("task_comments")
+    .insert({ task_id: stageId, user_id: actor.userId, comment: encodeWriting(writing.writing) })
+    .select("id")
+    .single();
+  if (error || !note) return fail(dbError(error, "Could not save the writing."));
+
+  const submission = crypto.randomUUID();
+  if (parsed.items.length) {
+    const { error: rpcError } = await actor.supabase.rpc("add_verification_attachments", {
+      p_task: stageId, p_submission: submission, p_items: parsed.items, p_retention_hours: retentionHours(),
+    });
+    if (rpcError) {
+      await actor.supabase.from("task_comments").delete().eq("id", note.id);
+      return fail(dbError(rpcError, "Could not save the attachments."));
+    }
+  }
+  const status = await updateTaskStatus(stageId, "IN_REVIEW");
+  if (!status.ok) {
+    await actor.supabase.from("task_comments").delete().eq("id", note.id);
+    if (parsed.items.length) {
+      await actor.supabase.from("task_attachments").delete().eq("task_id", stageId).eq("submission_id", submission);
+      await supabaseAttachmentStorage(actor.supabase).remove(parsed.items.flatMap((i) => (i.kind !== "LINK" ? [i.path] : [])));
+    }
   }
   return status;
 }
@@ -61,10 +116,10 @@ export async function getAttachmentUrl(attachmentId: string, download: boolean):
     .from("task_attachments")
     .select("storage_path, file_name, expires_at, expired_at")
     .eq("id", attachmentId)
-    .eq("kind", "IMAGE")
+    .in("kind", ["IMAGE", "VIDEO"])
     .maybeSingle();
   if (!row?.storage_path) return fail(NOT_PERMITTED);
-  if (row.expired_at || (row.expires_at && new Date(row.expires_at).getTime() <= Date.now()))
+  if (isExpired({ expiresAt: row.expires_at, expiredAt: row.expired_at }))
     return fail("This attachment has expired and is no longer available.");
   const url = await supabaseAttachmentStorage(actor.supabase).signedUrl(row.storage_path, 120, download ? row.file_name : undefined);
   if (!url) return fail("This attachment is no longer available.");

@@ -58,12 +58,13 @@ export default async function WorkflowPage({ searchParams }: PageProps<"/workflo
                     {s.references ? <span className="block text-xs text-info-foreground">{s.references} reference{s.references === 1 ? "" : "s"} from the coordinator</span> : null}
                   </Link>
                   <span className="flex items-center gap-2">
+                    {s.parentId ? <Link href={`/workflow/${s.parentId}`} className="text-xs font-medium text-primary hover:underline">Shared workspace →</Link> : null}
                     {s.publication ? <PlatformIcon destination={s.publication.destination} className="size-5" /> : null}
                     <StatusBadge status={s.status} />
                     {s.publication && !s.publication.publishedAt && s.status !== "COMPLETED" ? (
                       <MarkPublishedButton publicationId={s.publication.id} destination={DESTINATION_LABELS[s.publication.destination]} />
                     ) : s.stageKind !== "PUBLISHING" ? (
-                      <StageOwnerActions stageId={s.id} status={s.status} retentionHours={retentionHours()} />
+                      <StageOwnerActions stageId={s.id} status={s.status} retentionHours={retentionHours()} kind={s.stageKind} />
                     ) : null}
                   </span>
                 </li>

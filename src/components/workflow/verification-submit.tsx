@@ -1,15 +1,18 @@
 "use client";
 
 import { ImagePlus, Link2, Loader2, Paperclip, RotateCw, Send, X } from "lucide-react";
-import { useRef, useState, useTransition } from "react";
+import { useRef, useState, useTransition, type ReactNode } from "react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { createClient } from "@/lib/supabase/client";
-import { addReferenceMaterials, discardUploads, submitForVerification } from "@/lib/actions/verification";
-import { MAX_ITEMS, VERIFICATION_BUCKET, cleanHttpsUrl, formatBytes, imagePath, imageProblem, type ImageMime, type SubmissionItem } from "@/lib/verification-attachments";
+import { addReferenceMaterials, discardUploads, submitForVerification, submitWriting } from "@/lib/actions/verification";
+import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
+import { WRITING_LIMITS, type Writing } from "@/lib/workflow-workspace";
+import { MAX_ITEMS, VERIFICATION_BUCKET, cleanHttpsUrl, formatBytes, imagePath, isVideoMime, mediaProblem, type MediaMime, type SubmissionItem } from "@/lib/verification-attachments";
 
 type ImageRow = { key: string; file: File; preview: string; path: string; progress: number; state: "uploading" | "done" | "error"; error?: string; description: string };
 type LinkRow = { key: string; url: string; name: string; description: string };
@@ -42,7 +45,7 @@ function uploadImage(path: string, file: File, onProgress: (pct: number) => void
  * as soon as they are added (progress, retry, remove); `items()` returns what
  * to send to the server; `reset(true)` removes uploaded-but-unsent images.
  */
-function useAttachmentPicker(taskId: string) {
+function useAttachmentPicker(taskId: string, allowVideo = false) {
   const [images, setImages] = useState<ImageRow[]>([]);
   const [links, setLinks] = useState<LinkRow[]>([]);
   const [linkUrl, setLinkUrl] = useState("");
@@ -63,12 +66,12 @@ function useAttachmentPicker(taskId: string) {
     const list = [...files].slice(0, Math.max(0, MAX_ITEMS - images.length - links.length));
     if (files.length > list.length) setError(`You can attach up to ${MAX_ITEMS} items.`);
     for (const file of list) {
-      const problem = imageProblem(file);
+      const problem = mediaProblem(file, allowVideo);
       if (problem) {
         setError(`${file.name}: ${problem}`);
         continue;
       }
-      const row: ImageRow = { key: crypto.randomUUID(), file, preview: URL.createObjectURL(file), path: imagePath(taskId, file.type as ImageMime), progress: 0, state: "uploading", description: "" };
+      const row: ImageRow = { key: crypto.randomUUID(), file, preview: URL.createObjectURL(file), path: imagePath(taskId, file.type as MediaMime), progress: 0, state: "uploading", description: "" };
       setImages((rows) => [...rows, row]);
       send(row);
     }
@@ -98,7 +101,7 @@ function useAttachmentPicker(taskId: string) {
     setError(null);
   };
   const items = (): SubmissionItem[] => [
-    ...images.map((r) => ({ kind: "IMAGE" as const, path: r.path, name: r.file.name, description: r.description || null })),
+    ...images.map((r) => ({ kind: isVideoMime(r.file.type) ? ("VIDEO" as const) : ("IMAGE" as const), path: r.path, name: r.file.name, description: r.description || null })),
     ...links.map((l) => ({ kind: "LINK" as const, url: l.url, name: l.name || null, description: l.description || null })),
   ];
 
@@ -123,12 +126,12 @@ function useAttachmentPicker(taskId: string) {
         className={`flex cursor-pointer flex-col items-center gap-1 rounded-lg border border-dashed px-4 py-6 text-center text-sm transition-colors ${dragging ? "border-primary bg-primary/5" : "border-border hover:bg-accent/40"}`}
       >
         <ImagePlus className="size-5 text-muted-foreground" aria-hidden="true" />
-        <span className="font-medium">Drop images here or click to choose</span>
-        <span className="text-xs text-muted-foreground">JPG, PNG or WebP · up to 10 MB each</span>
+        <span className="font-medium">{allowVideo ? "Drop images or videos here, or click to choose" : "Drop images here or click to choose"}</span>
+        <span className="text-xs text-muted-foreground">JPG, PNG or WebP up to 10 MB{allowVideo ? " · MP4, WebM or MOV up to 50 MB" : ""}</span>
         <input
           ref={input}
           type="file"
-          accept="image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp"
+          accept={allowVideo ? "image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp,video/mp4,video/webm,video/quicktime,.mp4,.webm,.mov" : "image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp"}
           multiple
           hidden
           onChange={(e) => {
@@ -141,8 +144,12 @@ function useAttachmentPicker(taskId: string) {
         <ul className="grid gap-2">
           {images.map((r) => (
             <li key={r.key} className="grid grid-cols-[56px_1fr_auto] items-center gap-3 rounded-lg border border-border/70 p-2">
-              {/* eslint-disable-next-line @next/next/no-img-element -- local blob preview */}
-              <img src={r.preview} alt="" className="size-14 rounded object-cover" />
+              {isVideoMime(r.file.type) ? (
+                <video src={r.preview} muted className="size-14 rounded bg-black object-cover" />
+              ) : (
+                // eslint-disable-next-line @next/next/no-img-element -- local blob preview
+                <img src={r.preview} alt="" className="size-14 rounded object-cover" />
+              )}
               <div className="grid min-w-0 gap-1">
                 <span className="truncate text-sm font-medium">{r.file.name} <span className="text-xs font-normal text-muted-foreground">{formatBytes(r.file.size)}</span></span>
                 {r.state === "uploading" ? (
@@ -164,7 +171,7 @@ function useAttachmentPicker(taskId: string) {
                     aria-label={`Retry ${r.file.name}`}
                     onClick={() => {
                       // New path: a request that failed after storing would otherwise conflict.
-                      const next = { ...r, path: imagePath(taskId, r.file.type as ImageMime) };
+                      const next = { ...r, path: imagePath(taskId, r.file.type as MediaMime) };
                       patch(r.key, { path: next.path });
                       send(next);
                     }}
@@ -223,12 +230,16 @@ function AttachmentDialog(props: {
   submitLabel: string;
   requireItems?: boolean;
   defaultOpen?: boolean;
+  allowVideo?: boolean;
+  /** Extra fields above the picker (e.g. writing); `ready` false blocks submit. */
+  children?: ReactNode;
+  ready?: boolean;
   run: (items: SubmissionItem[]) => Promise<Result>;
   success: string;
 }) {
   const [open, setOpen] = useState(Boolean(props.defaultOpen));
   const [pending, start] = useTransition();
-  const picker = useAttachmentPicker(props.taskId);
+  const picker = useAttachmentPicker(props.taskId, props.allowVideo);
   const close = () => {
     picker.reset(true);
     setOpen(false);
@@ -242,7 +253,7 @@ function AttachmentDialog(props: {
       picker.reset(false);
       setOpen(false);
     });
-  const blocked = pending || picker.uploading || picker.failed || (props.requireItems && picker.empty);
+  const blocked = pending || picker.uploading || picker.failed || (props.requireItems && picker.empty) || props.ready === false;
   return (
     <>
       <Button size="sm" variant={props.trigger.variant ?? "outline"} className="h-8" onClick={() => setOpen(true)}>
@@ -254,6 +265,7 @@ function AttachmentDialog(props: {
             <DialogTitle>{props.title}</DialogTitle>
             <DialogDescription>{props.description}</DialogDescription>
           </DialogHeader>
+          {props.children}
           {picker.ui}
           <DialogFooter>
             <Button type="button" variant="outline" disabled={pending} onClick={close}>Cancel</Button>
@@ -268,18 +280,50 @@ function AttachmentDialog(props: {
   );
 }
 
-/** Stage owner: send work (first time or after changes were requested) for verification. */
-export function SubmitForVerificationButton({ stageId, retentionHours, revision }: { stageId: string; retentionHours: number; revision?: boolean }) {
+/** Stage owner: send work (first time or after changes were requested) for review. Creative stages may add videos. */
+export function SubmitForVerificationButton({ stageId, retentionHours, revision, allowVideo }: { stageId: string; retentionHours: number; revision?: boolean; allowVideo?: boolean }) {
   return (
     <AttachmentDialog
       taskId={stageId}
       trigger={{ label: revision ? "Resubmit for review" : "Submit for review", icon: <Send aria-hidden="true" /> }}
-      title={revision ? "Send revised work for verification" : "Send for verification"}
-      description={`Attach your final images and links (optional). Images stay available for ${retentionHours} hours, then are deleted automatically; the submission history is kept.`}
+      title={revision ? "Send revised work for review" : "Send for review"}
+      description={`Attach your final ${allowVideo ? "images, videos" : "images"} and links (Canva, Drive…) with notes. Files are kept while under review and permanently once approved, so the posting team can use them; a version sent back is removed after ${retentionHours} hours. The history is always kept.`}
       submitLabel={revision ? "Resubmit for review" : "Submit for review"}
+      allowVideo={allowVideo}
       run={(items) => submitForVerification(stageId, items)}
-      success="Submitted for verification"
+      success="Submitted for review"
     />
+  );
+}
+
+/** Writing stage owner: headline, caption and description (plus optional links/images) for review. */
+export function SubmitWritingButton({ stageId, revision, initial }: { stageId: string; revision?: boolean; initial?: Writing | null }) {
+  const [writing, setWriting] = useState<Writing>(initial ?? { headline: "", caption: "", body: "" });
+  const field = (key: keyof Writing, label: string, rows: number) => (
+    <div className="grid gap-1.5">
+      <Label htmlFor={`w-${key}-${stageId}`}>{label} <span className="text-xs font-normal text-muted-foreground">{writing[key].length}/{WRITING_LIMITS[key]}</span></Label>
+      <Textarea id={`w-${key}-${stageId}`} rows={rows} maxLength={WRITING_LIMITS[key]} value={writing[key]}
+        onChange={(e) => setWriting((w) => ({ ...w, [key]: e.target.value }))} />
+    </div>
+  );
+  return (
+    <AttachmentDialog
+      taskId={stageId}
+      trigger={{ label: revision ? "Revise writing" : "Submit writing", icon: <Send aria-hidden="true" />, variant: "default" }}
+      title={revision ? "Revise and resubmit writing" : "Submit writing for review"}
+      description="Once approved, this writing is shown to the creative and posting team in the shared workflow. Earlier versions stay in the history."
+      submitLabel={revision ? "Resubmit for review" : "Submit for review"}
+      ready={Boolean(writing.headline.trim() || writing.caption.trim() || writing.body.trim())}
+      run={(items) => submitWriting(stageId, writing, items)}
+      success="Writing submitted for review"
+    >
+      <div className="grid gap-3">
+        {field("headline", "Headline", 2)}
+        {field("caption", "Caption", 6)}
+        {field("body", "Description and other copy", 6)}
+        <p className="text-xs text-muted-foreground">Optional: attach reference links or images below.</p>
+      </div>
+    </AttachmentDialog>
   );
 }
 

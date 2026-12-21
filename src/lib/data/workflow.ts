@@ -417,7 +417,7 @@ export async function loadTurnaround(from: string, to: string): Promise<Turnarou
 
 export type MyStage = {
   id: string; title: string; status: TaskStatus; stageKind: StageKind; dueDate: string | null; createdAt: string;
-  parentTitle: string | null; parentBrief: string | null; references: number; clientName: string | null; publication: { id: string; destination: Destination; scheduledAt: string | null; publishedAt: string | null } | null;
+  parentId: string | null; parentTitle: string | null; parentBrief: string | null; references: number; clientName: string | null; publication: { id: string; destination: Destination; scheduledAt: string | null; publishedAt: string | null } | null;
 };
 
 /** Stages and publishing tasks owned by this user, across every client (open + last 7 days). */
@@ -458,6 +458,7 @@ export async function listMyStages(userId: string): Promise<MyStage[]> {
     const p = pubOf.get(r.id);
     return {
       id: r.id, title: r.title, status: r.status, stageKind: r.stage_kind, dueDate: r.due_date, createdAt: r.created_at,
+      parentId: r.parent_task_id,
       parentTitle: r.parent_task_id ? titleOf.get(r.parent_task_id) ?? null : null,
       parentBrief: r.parent_task_id ? briefOf.get(r.parent_task_id) ?? null : null,
       references: r.parent_task_id ? refCount.get(r.parent_task_id) ?? 0 : 0,

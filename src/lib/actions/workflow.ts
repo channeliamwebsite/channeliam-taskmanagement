@@ -148,13 +148,21 @@ export async function handoverWorkItem(itemId: string): Promise<ActionResult<{ c
   return ok({ created: data ?? 0 });
 }
 
-export async function markPublished(publicationId: string, url: string | null): Promise<ActionResult> {
+export async function markPublished(publicationId: string, url: string | null, publishedAt: string | null = null): Promise<ActionResult> {
   const actor = await writer();
   if (!actor.ok) return actor;
   if (!isUuid(publicationId)) return fail("Invalid publication.");
   const clean = cleanText(url, 2000);
   if (clean && !/^https?:\/\//i.test(clean)) return fail("The link must start with http:// or https://");
-  const { error } = await actor.supabase.rpc("mark_publication_published", { p_publication: publicationId, p_url: clean ?? undefined });
+  // Optional actual publishing time (e.g. posted earlier from the phone): not in the future, at most 30 days back.
+  let at: string | undefined;
+  if (publishedAt) {
+    const t = new Date(publishedAt).getTime();
+    if (!Number.isFinite(t) || t > Date.now() + 5 * 60_000 || t < Date.now() - 30 * 86_400_000)
+      return fail("The publishing time must be within the last 30 days and not in the future.");
+    at = new Date(t).toISOString();
+  }
+  const { error } = await actor.supabase.rpc("mark_publication_published", { p_publication: publicationId, p_url: clean ?? undefined, p_published_at: at });
   if (error) return fail(dbError(error, "Could not record the publishing."));
   refresh();
   return ok();

@@ -75,3 +75,24 @@ describe("retention and expiry", () => {
     assert.equal(isExpired({ expiresAt: null, expiredAt: null }, now), false);
   });
 });
+
+describe("videos and kept deliverables (074)", () => {
+  it("accepts videos only where allowed, up to 50 MB", async () => {
+    const { mediaProblem } = await import("./verification-attachments.ts");
+    assert.equal(mediaProblem({ type: "video/mp4", size: 50 * 1024 * 1024 }, true), null);
+    assert.match(mediaProblem({ type: "video/mp4", size: 50 * 1024 * 1024 + 1 }, true)!, /50 MB/);
+    assert.match(mediaProblem({ type: "video/mp4", size: 10 }, false)!, /Only JPG/);
+    assert.equal(mediaProblem({ type: "image/png", size: 10 }, true), null);
+  });
+  it("matches the kind to the file type", () => {
+    const vid = `${TASK}/${OTHER}.mp4`;
+    assert.equal(validateSubmission(TASK, [{ kind: "VIDEO", path: vid }]).ok, true);
+    assert.equal(validateSubmission(TASK, [{ kind: "IMAGE", path: vid }]).ok, false);
+    assert.equal(validateSubmission(TASK, [{ kind: "VIDEO", path: `${TASK}/${OTHER}.png` }]).ok, false);
+    assert.equal(imagePath(TASK, "video/quicktime", OTHER), `${TASK}/${OTHER}.mov`);
+  });
+  it("never expires a kept ('infinity') deliverable", () => {
+    assert.equal(isExpired({ expiresAt: "infinity", expiredAt: null }), false);
+    assert.equal(isExpired({ expiresAt: "infinity", expiredAt: "2026-01-01" }), true);
+  });
+});

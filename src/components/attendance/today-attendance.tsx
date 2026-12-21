@@ -20,13 +20,13 @@ export async function TodayAttendance({ session, workspace }: { session: Session
   // Super Admins do not check in (071); their dashboard already has the company attendance card.
   if (session.profile.role === "SUPER_ADMIN") return null;
   const t = await loadTodayAttendance(session.user.id, workspace);
-  if (!t.requirement.canCheckIn) return null;
+  if (!t || !t.requirement.canCheckIn) return null;
   return (
     <div>
       {header("Today's attendance")}
       <CheckInCard
-        workspaceId={workspace.id}
-        workspaceName={workspace.name}
+        workspaceId={t.workspace.id}
+        workspaceName={t.workspace.name}
         timeZone={t.timeZone}
         today={t.today}
         serverNow={t.now.toISOString()}

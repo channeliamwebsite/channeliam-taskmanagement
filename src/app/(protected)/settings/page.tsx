@@ -4,6 +4,7 @@ import { PageHeader, Section } from "@/components/app/page-header";
 import { SignOutButton } from "@/components/auth/sign-out-button";
 import { CreateWorkspaceForm } from "@/components/settings/create-workspace-form";
 import { ProfileForm } from "@/components/settings/profile-form";
+import { PushNotifications } from "@/components/settings/push-notifications";
 import { TimezoneForm } from "@/components/settings/timezone-form";
 import { ROLE_LABELS } from "@/lib/auth/roles";
 import { MeetingLinksManager } from "@/components/settings/meeting-links-manager";
@@ -59,6 +60,10 @@ export default async function SettingsPage() {
             </div>
           </dl>
           <p className="mt-3 text-xs text-muted-foreground">Role, department and job title are managed by a super admin.</p>
+        </Section>
+
+        <Section title="Notifications">
+          <PushNotifications />
         </Section>
 
         <Section title="Workspaces">

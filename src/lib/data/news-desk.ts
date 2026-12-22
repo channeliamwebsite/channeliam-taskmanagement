@@ -3,7 +3,7 @@ import "server-only";
 import { cache } from "react";
 
 import type { Session } from "@/lib/auth/dal";
-import { contentTypeOf, isNewsDeskEmployee, stageLabelOf } from "@/lib/news-desk";
+import { contentTypeOf, isNewsDeskEmployee, stageLabelOf, workspaceHrefOf, type NewsDeskInfo } from "@/lib/news-desk";
 import { createClient } from "@/lib/supabase/server";
 
 /** Whether the signed-in employee belongs to the News Desk (profile department, 062). */
@@ -19,7 +19,7 @@ export const isNewsDesk = cache(async (session: Session): Promise<boolean> => {
   return isNewsDeskEmployee(session.profile.role, dept?.code);
 });
 
-export type NewsDeskInfo = { headline: string | null; contentType: string | null; stageLabel: string | null };
+export type { NewsDeskInfo };
 
 /**
  * Headline (the workflow item's title), content type and stage label for each
@@ -51,6 +51,7 @@ export async function newsDeskInfo(tasks: { id: string; parentTaskId: string | n
       headline: titleOf.get(t.parentTaskId!) ?? null,
       contentType: contentTypeOf(byParent.get(t.parentTaskId!) ?? []),
       stageLabel: stageLabelOf(t.stageKind),
+      workspaceHref: workspaceHrefOf(t.parentTaskId, t.stageKind),
     });
   }
   return out;

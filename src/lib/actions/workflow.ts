@@ -119,16 +119,30 @@ export async function addStage(itemId: string, stage: { title: string; kind: Sta
 }
 
 /**
- * Reviewer sends a submitted stage back (IN_REVIEW -> IN_PROGRESS); recorded as a
- * revision in status history. Optional feedback is saved as a task comment.
+ * Admin / Operational Manager sends a stage back to its owner -> IN_PROGRESS,
+ * recorded as a revision in status history; optional feedback is saved as a
+ * task comment. Writing and Creative hand off on submit (no approval), so a
+ * completed Writing/Creative stage can be sent back until publishing starts;
+ * a legacy stage still In review can be sent back as before.
  */
 export async function requestChanges(stageId: string, feedback?: string | null): Promise<ActionResult> {
   const actor = await writer();
   if (!actor.ok) return actor;
   if (!isUuid(stageId) || actor.profile.role === "INDIVIDUAL") return fail(NOT_PERMITTED);
-  const { data, error } = await actor.supabase.from("tasks").update({ status: "IN_PROGRESS" }).eq("id", stageId).eq("status", "IN_REVIEW").select("id");
-  if (error) return fail(dbError(error, "Could not request changes."));
-  if (!data.length) return fail("This stage is no longer awaiting review.");
+  const { data: stage } = await actor.supabase.from("tasks").select("status, stage_kind, parent_task_id").eq("id", stageId).maybeSingle();
+  if (!stage?.parent_task_id) return fail(NOT_PERMITTED);
+  let from: "IN_REVIEW" | "COMPLETED" = "IN_REVIEW";
+  if (stage.status === "COMPLETED") {
+    if (stage.stage_kind !== "WRITING" && stage.stage_kind !== "CREATIVE") return fail("Only writing and creative work can be sent back.");
+    const { count } = await actor.supabase
+      .from("tasks").select("id", { count: "exact", head: true })
+      .eq("parent_task_id", stage.parent_task_id).eq("stage_kind", "PUBLISHING");
+    if (count) return fail("Posting has already started, so this stage can no longer be sent back.");
+    from = "COMPLETED";
+  }
+  const { data, error } = await actor.supabase.from("tasks").update({ status: "IN_PROGRESS" }).eq("id", stageId).eq("status", from).select("id");
+  if (error) return fail(dbError(error, "Could not send the work back."));
+  if (!data.length) return fail("This stage has changed; refresh and try again.");
   const note = cleanText(feedback, 4000);
   if (note) {
     const { error: noteError } = await actor.supabase.from("task_comments").insert({ task_id: stageId, user_id: actor.userId, comment: FEEDBACK_PREFIX + note });
@@ -153,7 +167,8 @@ export async function markPublished(publicationId: string, url: string | null, p
   if (!actor.ok) return actor;
   if (!isUuid(publicationId)) return fail("Invalid publication.");
   const clean = cleanText(url, 2000);
-  if (clean && !/^https?:\/\//i.test(clean)) return fail("The link must start with http:// or https://");
+  if (!clean) return fail("Add the link to the published post.");
+  if (!/^https?:\/\//i.test(clean)) return fail("The link must start with http:// or https://");
   // Optional actual publishing time (e.g. posted earlier from the phone): not in the future, at most 30 days back.
   let at: string | undefined;
   if (publishedAt) {
@@ -162,20 +177,10 @@ export async function markPublished(publicationId: string, url: string | null, p
       return fail("The publishing time must be within the last 30 days and not in the future.");
     at = new Date(t).toISOString();
   }
-  const { error } = await actor.supabase.rpc("mark_publication_published", { p_publication: publicationId, p_url: clean ?? undefined, p_published_at: at });
+  const { error } = await actor.supabase.rpc("mark_publication_published", { p_publication: publicationId, p_url: clean, p_published_at: at });
   if (error) return fail(dbError(error, "Could not record the publishing."));
   refresh();
   return ok();
-}
-
-export async function verifyPublication(publicationId: string): Promise<ActionResult<{ itemCompleted: boolean }>> {
-  const actor = await writer();
-  if (!actor.ok) return actor;
-  if (!isUuid(publicationId) || actor.profile.role === "INDIVIDUAL") return fail("Only an Operational Manager or an Admin can verify publishing.");
-  const { data, error } = await actor.supabase.rpc("verify_publication", { p_publication: publicationId });
-  if (error) return fail(dbError(error, "Could not verify."));
-  refresh();
-  return ok({ itemCompleted: !!data });
 }
 
 export async function updatePublicationPlan(

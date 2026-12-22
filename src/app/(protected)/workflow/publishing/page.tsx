@@ -1,4 +1,4 @@
-import { AlertTriangle, CalendarClock, CheckCircle2, Hourglass, Send, ShieldCheck } from "lucide-react";
+import { AlertTriangle, CalendarClock, CheckCircle2, Hourglass, Send } from "lucide-react";
 import type { Metadata } from "next";
 import Link from "next/link";
 
@@ -6,7 +6,7 @@ import { EmptyState, PageHeader, Section } from "@/components/app/page-header";
 import { StatCard } from "@/components/dashboard/widgets";
 import { Badge } from "@/components/ui/badge";
 import { PlatformIcon } from "@/components/workflow/platform-icon";
-import { MarkPublishedButton, VerifyButton } from "@/components/workflow/workflow-actions";
+import { MarkPublishedButton } from "@/components/workflow/workflow-actions";
 import { listPublishingQueue } from "@/lib/data/workflow";
 import { formatDateTime } from "@/lib/domain";
 import { DESTINATIONS, DESTINATION_LABELS } from "@/lib/workflow";
@@ -30,18 +30,17 @@ export default async function PublishingPage() {
 
   return (
     <>
-      <PageHeader title="Publishing queue" description="Website, Instagram and Facebook publishing across every client: planned, scheduled, published and verified." >
+      <PageHeader title="Publishing queue" description="Website, Instagram and Facebook publishing across every client: planned, scheduled and published. The workflow completes when every required platform is published." >
         <Link href="/workflow" className="mb-2 inline-block text-xs font-medium text-muted-foreground hover:text-foreground hover:underline">← Workflow</Link>
       </PageHeader>
-      <div className="mb-5 grid grid-cols-2 gap-3 md:grid-cols-5">
-        <StatCard label="Waiting for approval" value={count("Waiting for approval") + count("Planned")} icon={Hourglass} />
+      <div className="mb-5 grid grid-cols-2 gap-3 md:grid-cols-4">
+        <StatCard label="Waiting for creative" value={count("Waiting for creative") + count("Planned")} icon={Hourglass} />
         <StatCard label="Scheduled / pending" value={count("Scheduled") + count("Pending")} icon={CalendarClock} tone="violet" />
         <StatCard label="Overdue" value={count("Overdue")} icon={AlertTriangle} tone={count("Overdue") ? "danger" : "default"} />
-        <StatCard label="Awaiting verification" value={count("Published · awaiting verification")} icon={ShieldCheck} tone="warning" />
-        <StatCard label="Verified (3 days)" value={count("Verified")} icon={CheckCircle2} tone="success" />
+        <StatCard label="Published (3 days)" value={count("Published")} icon={CheckCircle2} tone="success" />
       </div>
       {rows.length === 0 ? (
-        <EmptyState icon={Send} title="Nothing to publish" description="Publishing tasks appear here once production is approved." />
+        <EmptyState icon={Send} title="Nothing to publish" description="Publishing tasks appear here once the final design is handed off." />
       ) : (
         DESTINATIONS.map((d) => {
           const list = rows.filter((r) => r.p.destination === d);
@@ -67,7 +66,6 @@ export default async function PublishingPage() {
                         {readOnly ? null : (
                           <>
                             {p.taskId && !p.publishedAt && (owner === me || coordinator) ? <MarkPublishedButton publicationId={p.id} destination={DESTINATION_LABELS[d]} /> : null}
-                            {p.publishedAt && !p.verifiedAt && coordinator && p.publishedBy !== me ? <VerifyButton publicationId={p.id} /> : null}
                           </>
                         )}
                       </span>

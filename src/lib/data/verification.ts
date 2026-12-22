@@ -126,7 +126,7 @@ export async function loadWorkflowAttachments(
         const text = drafts.filter((d) => d.at <= h.changed_at).at(-1)?.writing ?? null;
         for (let i = drafts.length - 1; i >= 0; i--) if (drafts[i].at <= h.changed_at) drafts.splice(i, 1);
         entries.push({ type: "SUBMITTED", at: h.changed_at, round, attachments: files, writing: text });
-      } else if (h.from_status === "IN_REVIEW" && h.to_status === "IN_PROGRESS") {
+      } else if ((h.from_status === "IN_REVIEW" || h.from_status === "COMPLETED") && h.to_status === "IN_PROGRESS") {
         const t = new Date(h.changed_at).getTime();
         const note = notes.find((n) => !n.used && Math.abs(new Date(n.created_at).getTime() - t) < 5 * 60_000);
         if (note) note.used = true;

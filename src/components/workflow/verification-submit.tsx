@@ -280,8 +280,25 @@ function AttachmentDialog(props: {
   );
 }
 
-/** Stage owner: send work (first time or after changes were requested) for review. Creative stages may add videos. */
-export function SubmitForVerificationButton({ stageId, retentionHours, revision, allowVideo }: { stageId: string; retentionHours: number; revision?: boolean; allowVideo?: boolean }) {
+/**
+ * Stage owner: send work (first time or after it was sent back). Creative
+ * stages hand off straight to posting (no approval) and may add videos; other
+ * stage kinds still go to review.
+ */
+export function SubmitForVerificationButton({ stageId, retentionHours, revision, allowVideo, handOff }: { stageId: string; retentionHours: number; revision?: boolean; allowVideo?: boolean; handOff?: boolean }) {
+  if (handOff)
+    return (
+      <AttachmentDialog
+        taskId={stageId}
+        trigger={{ label: revision ? "Resubmit design" : "Submit final design", icon: <Send aria-hidden="true" />, variant: "default" }}
+        title={revision ? "Resubmit the revised design" : "Submit the final design"}
+        description={`Attach the final ${allowVideo ? "images, videos" : "images"} and links (Canva, Drive…) with notes. Submitting completes your stage and shares the design with the posting employee straight away; the files are kept permanently. Earlier versions stay in the history.`}
+        submitLabel={revision ? "Resubmit and hand off" : "Submit and hand off"}
+        allowVideo={allowVideo}
+        run={(items) => submitForVerification(stageId, items)}
+        success="Design shared with posting"
+      />
+    );
   return (
     <AttachmentDialog
       taskId={stageId}
@@ -296,7 +313,7 @@ export function SubmitForVerificationButton({ stageId, retentionHours, revision,
   );
 }
 
-/** Writing stage owner: headline, caption and description (plus optional links/images) for review. */
+/** Writing stage owner: headline, caption and description (plus optional links/images); hands off on submit. */
 export function SubmitWritingButton({ stageId, revision, initial }: { stageId: string; revision?: boolean; initial?: Writing | null }) {
   const [writing, setWriting] = useState<Writing>(initial ?? { headline: "", caption: "", body: "" });
   const field = (key: keyof Writing, label: string, rows: number) => (
@@ -310,12 +327,12 @@ export function SubmitWritingButton({ stageId, revision, initial }: { stageId: s
     <AttachmentDialog
       taskId={stageId}
       trigger={{ label: revision ? "Revise writing" : "Submit writing", icon: <Send aria-hidden="true" />, variant: "default" }}
-      title={revision ? "Revise and resubmit writing" : "Submit writing for review"}
-      description="Once approved, this writing is shown to the creative and posting team in the shared workflow. Earlier versions stay in the history."
-      submitLabel={revision ? "Resubmit for review" : "Submit for review"}
+      title={revision ? "Revise and resubmit writing" : "Submit writing"}
+      description="Submitting completes your stage and shares the writing with the creative and posting team straight away. Earlier versions stay in the history."
+      submitLabel={revision ? "Resubmit and hand off" : "Submit and hand off"}
       ready={Boolean(writing.headline.trim() || writing.caption.trim() || writing.body.trim())}
       run={(items) => submitWriting(stageId, writing, items)}
-      success="Writing submitted for review"
+      success="Writing shared with creative"
     >
       <div className="grid gap-3">
         {field("headline", "Headline", 2)}

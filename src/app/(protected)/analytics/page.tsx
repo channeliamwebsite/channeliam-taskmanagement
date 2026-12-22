@@ -28,7 +28,6 @@ function MetricTable({ rows, first, empty }: { rows: MetricRow[]; first: string;
             <th className="px-3 py-2 text-right font-medium">Avg production</th>
             <th className="px-3 py-2 text-right font-medium">Revisions</th>
             <th className="px-3 py-2 text-right font-medium">Revision time</th>
-            <th className="px-3 py-2 text-right font-medium" title="Time waiting in review -- not counted against the owner">Approval delay</th>
             <th className="px-4 py-2 text-right font-medium sm:px-5">Avg stage total</th>
           </tr>
         </thead>
@@ -46,7 +45,6 @@ function MetricTable({ rows, first, empty }: { rows: MetricRow[]; first: string;
               <td className="px-3 py-2.5 text-right tabular-nums">{formatDuration(average(r.productionMs, r.items))}</td>
               <td className="px-3 py-2.5 text-right tabular-nums">{r.revisions || "—"}</td>
               <td className="px-3 py-2.5 text-right tabular-nums">{formatDuration(r.revisionMs)}</td>
-              <td className="px-3 py-2.5 text-right tabular-nums">{formatDuration(r.approvalMs)}</td>
               <td className="px-4 py-2.5 text-right tabular-nums sm:px-5">{formatDuration(average(r.totalMs, r.items))}</td>
             </tr>
           ))}
@@ -68,7 +66,7 @@ export default async function AnalyticsPage({ searchParams }: PageProps<"/analyt
     <>
       <PageHeader
         title="Turnaround"
-        description={`Request-to-completion and time in each stage for work received in the last ${days} days. Active work comes from timers; approval waiting is shown separately.`}
+        description={`Request-to-completion and time in each stage for work received in the last ${days} days. Active work comes from timers.`}
         actions={
           <nav className="flex gap-1" aria-label="Period">
             {RANGES.map((r) => (
@@ -80,19 +78,17 @@ export default async function AnalyticsPage({ searchParams }: PageProps<"/analyt
           </nav>
         }
       />
-      <div className="mb-6 grid grid-cols-2 gap-3 md:grid-cols-3 lg:grid-cols-6">
+      <div className="mb-6 grid grid-cols-2 gap-3 lg:grid-cols-4">
         <StatCard label="Workflow items" value={t.totals.items} icon={Gauge} hint={`${t.totals.completed} completed`} />
         <StatCard label="Avg request → done" value={formatDuration(t.totals.avgTotalMs)} icon={Clock} tone="info" />
         <StatCard label="Avg production" value={formatDuration(t.totals.avgProductionMs)} icon={Timer} />
-        <StatCard label="Avg approval delay" value={formatDuration(t.totals.avgApprovalMs)} icon={Timer} tone="warning" />
         <StatCard label="Avg publishing" value={formatDuration(t.totals.avgPublishingMs)} icon={Timer} tone="violet" />
-        <StatCard label="Avg verification" value={formatDuration(t.totals.avgVerificationMs)} icon={Timer} tone="warning" />
       </div>
       <div className="grid gap-6">
         <Section title="By department" icon={Building2}>
           <MetricTable rows={t.byDepartment} first="Department" empty="No workflow stages in this period." />
         </Section>
-        <Section title="By employee (stage owner)" icon={Users} description="Approval delay is waiting on reviewers and is excluded from the owner's own time.">
+        <Section title="By employee (stage owner)" icon={Users}>
           <MetricTable rows={t.byEmployee} first="Employee" empty="No workflow stages in this period." />
         </Section>
         <Section title="By client (workflow)" icon={Briefcase}>
@@ -108,10 +104,8 @@ export default async function AnalyticsPage({ searchParams }: PageProps<"/analyt
                   <tr>
                     <th className="px-4 py-2 font-medium sm:px-5">Item</th>
                     <th className="px-3 py-2 text-right font-medium">Production</th>
-                    <th className="px-3 py-2 text-right font-medium">Approval delay</th>
                     <th className="px-3 py-2 text-right font-medium">Revisions</th>
                     <th className="px-3 py-2 text-right font-medium">Publishing</th>
-                    <th className="px-3 py-2 text-right font-medium">Verification</th>
                     <th className="px-4 py-2 text-right font-medium sm:px-5">Total</th>
                   </tr>
                 </thead>
@@ -123,10 +117,8 @@ export default async function AnalyticsPage({ searchParams }: PageProps<"/analyt
                         <span className="block text-xs text-muted-foreground">{WORKFLOW_LABELS[i.workflowType]} · {i.clientName ?? "Internal"}{i.completedAt ? "" : " · open"}</span>
                       </td>
                       <td className="px-3 py-2.5 text-right tabular-nums">{formatDuration(i.productionMs)}</td>
-                      <td className="px-3 py-2.5 text-right tabular-nums">{formatDuration(i.approvalMs)}</td>
                       <td className="px-3 py-2.5 text-right tabular-nums">{i.revisions || "—"}</td>
                       <td className="px-3 py-2.5 text-right tabular-nums">{formatDuration(i.publishingMs)}</td>
-                      <td className="px-3 py-2.5 text-right tabular-nums">{formatDuration(i.verificationMs)}</td>
                       <td className="px-4 py-2.5 text-right font-medium tabular-nums sm:px-5">{formatDuration(i.totalMs)}</td>
                     </tr>
                   ))}

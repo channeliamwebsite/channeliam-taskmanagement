@@ -153,7 +153,7 @@ export function NewWorkItemButton({
         <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-2xl">
           <DialogHeader>
             <DialogTitle>New workflow item</DialogTitle>
-            <DialogDescription>Tracked from receipt to verified publishing. Stages run in parallel; each has one accountable owner.</DialogDescription>
+            <DialogDescription>Writing hands off to creative, and creative to posting, as soon as each is submitted; no approval step. Each stage has one accountable owner.</DialogDescription>
           </DialogHeader>
           <form onSubmit={onSubmit} className="grid gap-4" noValidate>
             {error ? <p role="alert" className="rounded-lg bg-destructive/10 px-3 py-2 text-sm text-destructive">{error}</p> : null}

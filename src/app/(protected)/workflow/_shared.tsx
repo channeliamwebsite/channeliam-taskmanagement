@@ -48,12 +48,11 @@ export function PipelineBadge({ stage }: { stage: PipelineStage }) {
   return <Badge variant={PIPELINE_TONE[stage]}>{PIPELINE_LABELS[stage]}</Badge>;
 }
 
-const STATUS_WORD: Record<string, string> = { TODO: "assigned", IN_PROGRESS: "in progress", IN_REVIEW: "submitted", BLOCKED: "blocked", COMPLETED: "approved", CANCELLED: "cancelled" };
+const STATUS_WORD: Record<string, string> = { TODO: "assigned", IN_PROGRESS: "in progress", IN_REVIEW: "submitted", BLOCKED: "blocked", COMPLETED: "handed off", CANCELLED: "cancelled" };
 
 export function pubState(p: WorkItem["publications"][number]) {
-  if (p.verifiedAt) return { label: "Verified", tone: "success" as const };
-  if (p.publishedAt) return { label: "Published · awaiting verification", tone: "warning" as const };
-  if (!p.taskId) return { label: p.scheduledAt ? "Planned" : "Waiting for approval", tone: "neutral" as const };
+  if (p.publishedAt) return { label: "Published", tone: "success" as const };
+  if (!p.taskId) return { label: p.scheduledAt ? "Planned" : "Waiting for creative", tone: "neutral" as const };
   if (p.scheduledAt && Date.parse(p.scheduledAt) < Date.now()) return { label: "Overdue", tone: "danger" as const };
   return { label: p.scheduledAt ? "Scheduled" : "Pending", tone: "violet" as const };
 }
@@ -61,7 +60,7 @@ export function pubState(p: WorkItem["publications"][number]) {
 /** Compact row used on every department list. */
 export function WorkItemRow({ item, references = 0, submissions = 0 }: { item: WorkItem; references?: number; submissions?: number }) {
   const required = item.publications.filter((p) => p.isRequired);
-  const verified = required.filter((p) => p.verifiedAt).length;
+  const published = required.filter((p) => p.publishedAt).length;
   return (
     <li>
       <Link href={`/workflow/${item.id}`} className="grid gap-1.5 px-4 py-3 transition-colors hover:bg-accent/50 sm:px-5">
@@ -91,7 +90,7 @@ export function WorkItemRow({ item, references = 0, submissions = 0 }: { item: W
           ))}
           {item.publications.length ? (
             <span>
-              Posting {verified}/{required.length} verified
+              Posting {published}/{required.length} published
               {" · "}
               {item.publications.map((p) => `${DESTINATION_LABELS[p.destination]}: ${pubState(p).label.toLowerCase()}`).join(", ")}
             </span>

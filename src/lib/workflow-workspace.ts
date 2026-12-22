@@ -62,7 +62,7 @@ export function workspacePhases(input: {
   const done = (s: string[]) => s.length > 0 && s.every((x) => x === "COMPLETED" || x === "CANCELLED");
   const wDone = input.writing.length === 0 || done(input.writing);
   const cDone = input.creative.length === 0 || done(input.creative);
-  const pDone = input.completed || (input.publications.length > 0 && input.publications.every((p) => p.verifiedAt));
+  const pDone = input.completed || (input.publications.length > 0 && input.publications.every((p) => p.publishedAt));
   const state = (isDone: boolean, before: boolean): PhaseState => (isDone ? "done" : before ? "active" : "waiting");
   return [
     { key: "WRITING", label: "Writing", state: state(wDone, true) },

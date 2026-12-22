@@ -12,7 +12,7 @@ import { AddPublicationButton, EditPublicationButton } from "@/components/workfl
 import { AttachmentGrid, SubmissionTimeline, WritingView } from "@/components/workflow/verification-attachments";
 import { AddReferenceButton } from "@/components/workflow/verification-submit";
 import { WorkItemManage } from "@/components/workflow/work-item-manage";
-import { HandoverButton, MarkPublishedButton, StageOwnerActions, StageReviewActions, VerifyButton } from "@/components/workflow/workflow-actions";
+import { CompleteWorkItemButton, HandoverButton, MarkPublishedButton, StageOwnerActions, StageReviewActions } from "@/components/workflow/workflow-actions";
 import { getTask } from "@/lib/data/tasks";
 import { loadWorkflowAttachments } from "@/lib/data/verification";
 import { retentionHours } from "@/lib/verification-attachments";
@@ -40,9 +40,13 @@ export default async function WorkItemPage({ params, searchParams }: PageProps<"
   const coordinator = canCoordinate(session);
 
   const production = item.stages.filter((s) => s.stageKind !== "PUBLISHING");
-  // Approve / Request changes only for someone the database will let approve
-  // this stage (063 guard + task edit rights), never a button that can only fail.
-  const reviewable = readOnly || !coordinator ? [] : production.filter((s) => s.status === "IN_REVIEW" && s.ownerId !== me);
+  // Send back only for someone the database lets manage this stage (063 guard +
+  // task edit rights), never a button that can only fail. Writing and Creative
+  // hand off on submit, so a completed one can be sent back until posting starts.
+  const postingStarted = item.stages.some((s) => s.stageKind === "PUBLISHING");
+  const reviewable = readOnly || !coordinator ? [] : production.filter(
+    (s) => s.ownerId !== me && (s.status === "IN_REVIEW" || (s.status === "COMPLETED" && !postingStarted && (s.stageKind === "WRITING" || s.stageKind === "CREATIVE"))),
+  );
   const approvable = new Set(
     (await Promise.all(reviewable.map((s) => getTask(s.id, session)))).filter((t) => t?.permissions.canComplete).map((t) => t!.id),
   );
@@ -119,10 +123,9 @@ export default async function WorkItemPage({ params, searchParams }: PageProps<"
           </li>
         ))}
       </ol>
-      <div className="mb-6 grid grid-cols-2 gap-3 md:grid-cols-4">
-        <StatCard label="Production" value={formatDuration(phases.productionMs)} icon={Layers} hint="Received → last stage approved" />
-        <StatCard label="Publishing" value={formatDuration(phases.publishingMs)} icon={Send} hint="Approved → last required post live" />
-        <StatCard label="Verification" value={formatDuration(phases.verificationMs)} icon={Clock} hint="Live → verified" tone="warning" />
+      <div className="mb-6 grid grid-cols-2 gap-3 md:grid-cols-3">
+        <StatCard label="Production" value={formatDuration(phases.productionMs)} icon={Layers} hint="Received → creative handed off" />
+        <StatCard label="Publishing" value={formatDuration(phases.publishingMs)} icon={Send} hint="Handed off → last required post live" />
         <StatCard label={item.completedAt ? "Total turnaround" : "Open for"} value={formatDuration(phases.totalMs)} icon={Clock} tone={item.completedAt ? "success" : "info"} hint={`Received ${formatDateTime(item.createdAt)}`} />
       </div>
 
@@ -144,7 +147,7 @@ export default async function WorkItemPage({ params, searchParams }: PageProps<"
           <AttachmentGrid items={files.references} empty="No reference materials yet." />
         </Section>
 
-        <Section title="Stage assignments and progress" icon={Layers} description="One owner per stage. Approval delay is not counted against the owner.">
+        <Section title="Stage assignments and progress" icon={Layers} description="One owner per stage. Each stage hands off to the next when its owner submits.">
           {production.length === 0 ? (
             <p className="text-sm text-muted-foreground">No production stages.</p>
           ) : (
@@ -158,8 +161,7 @@ export default async function WorkItemPage({ params, searchParams }: PageProps<"
                     <th className="hidden px-3 py-2 text-right font-medium md:table-cell">Waiting</th>
                     <th className="hidden px-3 py-2 text-right font-medium md:table-cell">Working</th>
                     <th className="px-3 py-2 text-right font-medium">Revisions</th>
-                    <th className="hidden px-3 py-2 text-right font-medium md:table-cell">Approval delay</th>
-                    <th className="px-4 py-2 sm:px-5"><span className="sr-only">Actions</span></th>
+                                        <th className="px-4 py-2 sm:px-5"><span className="sr-only">Actions</span></th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-border/70">
@@ -173,15 +175,14 @@ export default async function WorkItemPage({ params, searchParams }: PageProps<"
                         </td>
                         <td className="px-3 py-2.5">{s.ownerName ?? "—"}</td>
                         <td className="px-3 py-2.5">
-                          {s.changesRequested ? <Badge variant="warning">Changes requested</Badge> : <StatusBadge status={s.status} />}
+                          {s.changesRequested ? <Badge variant="warning">Sent back</Badge> : <StatusBadge status={s.status} />}
                         </td>
                         <td className="hidden px-3 py-2.5 text-right tabular-nums md:table-cell">{formatDuration(m.waitingMs)}</td>
                         <td className="hidden px-3 py-2.5 text-right tabular-nums md:table-cell">{formatDuration(m.productionMs + m.revisionMs)}</td>
                         <td className="px-3 py-2.5 text-right tabular-nums">{m.revisions || "—"}</td>
-                        <td className="hidden px-3 py-2.5 text-right tabular-nums md:table-cell">{formatDuration(m.approvalMs)}</td>
-                        <td className="px-4 py-2.5 text-right sm:px-5">
+                                                <td className="px-4 py-2.5 text-right sm:px-5">
                           {readOnly ? null : approvable.has(s.id) ? (
-                            <StageReviewActions stageId={s.id} />
+                            <StageReviewActions stageId={s.id} status={s.status} />
                           ) : s.ownerId === me ? (
                             <StageOwnerActions stageId={s.id} status={s.status} retentionHours={retentionHours()} revision={s.changesRequested} kind={s.stageKind} lastWriting={lastWriting(s.id)} />
                           ) : null}
@@ -196,7 +197,7 @@ export default async function WorkItemPage({ params, searchParams }: PageProps<"
         </Section>
 
         {writingStages.length ? (
-          <Section title="Writing" icon={PenLine} description="Headline, caption and copy. Approved writing is shared with creative and posting.">
+          <Section title="Writing" icon={PenLine} description="Headline, caption and copy, shared with creative and posting as soon as it is submitted.">
             <div className="grid gap-4">
               {writingStages.map((s) => {
                 const draft = lastWriting(s.id);
@@ -204,9 +205,9 @@ export default async function WorkItemPage({ params, searchParams }: PageProps<"
                   <div key={s.id} className="grid gap-2">
                     <p className="text-sm font-medium">{s.title} <span className="font-normal text-muted-foreground">· {s.ownerName ?? "Unassigned"}</span></p>
                     {s.approved?.writing ? (
-                      <><Badge variant="success" className="w-fit">Approved writing</Badge><WritingView writing={s.approved.writing} prominent /></>
+                      <><Badge variant="success" className="w-fit">Final writing</Badge><WritingView writing={s.approved.writing} prominent /></>
                     ) : draft ? (
-                      <><Badge variant="warning" className="w-fit">Latest version · awaiting approval</Badge><WritingView writing={draft} /></>
+                      <><Badge variant="warning" className="w-fit">{s.status === "IN_REVIEW" ? "Submitted · not handed off yet" : "Sent back · being revised"}</Badge><WritingView writing={draft} /></>
                     ) : (
                       <p className="text-sm text-muted-foreground">Nothing submitted yet.</p>
                     )}
@@ -218,11 +219,11 @@ export default async function WorkItemPage({ params, searchParams }: PageProps<"
         ) : null}
 
         {creativeStages.length ? (
-          <Section title="Creative" icon={Palette} description="Images, videos and design links. Approved creative is kept and shared with posting.">
+          <Section title="Creative" icon={Palette} description="Images, videos and design links, shared with posting as soon as they are submitted and kept permanently.">
             <div className="grid gap-4">
               {approvedWriting.length ? (
                 <details className="rounded-lg border border-border/70 p-3">
-                  <summary className="cursor-pointer text-sm font-medium">Approved writing to use in the design</summary>
+                  <summary className="cursor-pointer text-sm font-medium">Final writing to use in the design</summary>
                   <div className="mt-3 grid gap-3">{approvedWriting.map((w, i) => <WritingView key={i} writing={w} />)}</div>
                 </details>
               ) : null}
@@ -232,9 +233,9 @@ export default async function WorkItemPage({ params, searchParams }: PageProps<"
                   <div key={s.id} className="grid gap-2">
                     <p className="text-sm font-medium">{s.title} <span className="font-normal text-muted-foreground">· {s.ownerName ?? "Unassigned"}</span></p>
                     {s.approved ? (
-                      <><Badge variant="success" className="w-fit">Approved creative</Badge><AttachmentGrid items={s.approved.attachments} empty="Approved without files." /></>
+                      <><Badge variant="success" className="w-fit">Final design</Badge><AttachmentGrid items={s.approved.attachments} empty="Handed off without files." /></>
                     ) : latest && latest.type === "SUBMITTED" ? (
-                      <><Badge variant="warning" className="w-fit">Latest version · awaiting approval</Badge><AttachmentGrid items={latest.attachments} empty="No files in this submission." /></>
+                      <><Badge variant="warning" className="w-fit">{s.status === "IN_REVIEW" ? "Submitted · not handed off yet" : "Sent back · being revised"}</Badge><AttachmentGrid items={latest.attachments} empty="No files in this submission." /></>
                     ) : (
                       <p className="text-sm text-muted-foreground">Nothing submitted yet.</p>
                     )}
@@ -248,11 +249,12 @@ export default async function WorkItemPage({ params, searchParams }: PageProps<"
         <Section
           title="Posting"
           icon={Send}
-          description="Each platform is published and verified separately; the item completes when every required platform is verified."
+          description="Each platform is published separately; the workflow is completed when every required platform is published."
           action={
             <span className="flex flex-wrap gap-1.5">
               {planOpen ? <AddPublicationButton itemId={item.id} available={unplanned} members={members} /> : null}
               {!readOnly && coordinator && pendingHandover ? <HandoverButton itemId={item.id} /> : null}
+              {!readOnly && coordinator && item.pipeline === "VERIFICATION" ? <CompleteWorkItemButton itemId={item.id} /> : null}
             </span>
           }
         >
@@ -262,7 +264,7 @@ export default async function WorkItemPage({ params, searchParams }: PageProps<"
             <>
             <div className="mb-4 grid gap-3 rounded-lg border border-primary/30 bg-primary/5 p-3">
               <p className="text-sm font-medium">Ready to post: everything the posting team needs</p>
-              {approvedWriting.length ? approvedWriting.map((w, i) => <WritingView key={i} writing={w} prominent />) : <p className="text-xs text-muted-foreground">Caption: waiting for approved writing.</p>}
+              {approvedWriting.length ? approvedWriting.map((w, i) => <WritingView key={i} writing={w} prominent />) : <p className="text-xs text-muted-foreground">Caption: waiting for the submitted writing.</p>}
               {approvedCreative.length ? <AttachmentGrid items={approvedCreative} /> : <p className="text-xs text-muted-foreground">Creative: waiting for approved creative.</p>}
               {files.references.some((a) => a.kind === "LINK") ? (
                 <div className="grid gap-1"><span className="text-xs font-medium text-muted-foreground uppercase">Reference links</span><AttachmentGrid items={files.references.filter((a) => a.kind === "LINK")} /></div>
@@ -274,7 +276,7 @@ export default async function WorkItemPage({ params, searchParams }: PageProps<"
                 <span className="font-medium">Posting</span>
                 <span className="text-muted-foreground">
                   · {item.publications.length === DESTINATIONS.length ? "All platforms" : `${item.publications.length} platform${item.publications.length === 1 ? "" : "s"}`}
-                  {` · ${item.publications.filter((p) => p.verifiedAt).length}/${item.publications.length} verified`}
+                  {` · ${item.publications.filter((p) => p.publishedAt).length}/${item.publications.length} published`}
                 </span>
               </div>
               <div className="flex flex-wrap gap-1.5">
@@ -312,8 +314,6 @@ export default async function WorkItemPage({ params, searchParams }: PageProps<"
                       <span className="flex flex-wrap gap-1.5">
                         {planOpen && !p.publishedAt ? <EditPublicationButton publication={p} members={members} /> : null}
                         {p.taskId && !p.publishedAt && (owner === me || coordinator) ? <MarkPublishedButton publicationId={p.id} destination={DESTINATION_LABELS[p.destination]} /> : null}
-                        {p.publishedAt && !p.verifiedAt && coordinator && p.publishedBy !== me ? <VerifyButton publicationId={p.id} /> : null}
-                        {p.publishedAt && !p.verifiedAt && p.publishedBy === me ? <span className="text-xs text-muted-foreground">Awaiting another verifier</span> : null}
                       </span>
                     )}
                   </li>
@@ -324,7 +324,7 @@ export default async function WorkItemPage({ params, searchParams }: PageProps<"
           )}
         </Section>
 
-        <Section title="Activity & revision history" icon={History} description="Every submission, requested change and approval, newest first.">
+        <Section title="Activity & revision history" icon={History} description="Every submission, send-back and completion, newest first.">
           <SubmissionTimeline stages={files.stages} />
         </Section>
 

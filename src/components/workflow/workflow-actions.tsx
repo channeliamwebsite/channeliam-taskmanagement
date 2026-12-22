@@ -1,6 +1,6 @@
 "use client";
 
-import { CheckCircle2, Globe, Loader2, Play, RotateCcw, ShieldCheck, Truck } from "lucide-react";
+import { CheckCircle2, Globe, Loader2, Play, RotateCcw, Truck } from "lucide-react";
 import { useState, useTransition, type ReactNode } from "react";
 import { toast } from "sonner";
 
@@ -10,7 +10,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { approveTask, updateTaskStatus } from "@/lib/actions/tasks";
-import { handoverWorkItem, markPublished, requestChanges, verifyPublication } from "@/lib/actions/workflow";
+import { handoverWorkItem, markPublished, requestChanges } from "@/lib/actions/workflow";
 
 import type { Writing } from "@/lib/workflow-workspace";
 
@@ -44,7 +44,9 @@ function ActionButton({ label, icon, run, success, variant = "outline" }: { labe
 export function StageOwnerActions({ stageId, status, retentionHours, revision, kind, lastWriting }: {
   stageId: string; status: string; retentionHours: number; revision?: boolean; kind?: string | null; lastWriting?: Writing | null;
 }) {
-  // 067: the owner may complete their own stage, directly or after submitting it for review.
+  // 067: the owner may complete their own stage. Writing and Creative hand off
+  // on submit (submit = complete), so they get no separate complete button.
+  const handsOff = kind === "WRITING" || kind === "CREATIVE";
   const complete = <ActionButton label="Mark completed" icon={<CheckCircle2 aria-hidden="true" />} variant="default" success="Stage completed" run={() => updateTaskStatus(stageId, "COMPLETED")} />;
   if (status === "TODO" || status === "BLOCKED") return <ActionButton label="Start" icon={<Play aria-hidden="true" />} success="Started" run={() => updateTaskStatus(stageId, "IN_PROGRESS")} />;
   if (status === "IN_PROGRESS")
@@ -53,20 +55,24 @@ export function StageOwnerActions({ stageId, status, retentionHours, revision, k
         {kind === "WRITING" ? (
           <SubmitWritingButton stageId={stageId} revision={revision} initial={lastWriting} />
         ) : (
-          <SubmitForVerificationButton stageId={stageId} retentionHours={retentionHours} revision={revision} allowVideo={kind === "CREATIVE"} />
+          <SubmitForVerificationButton stageId={stageId} retentionHours={retentionHours} revision={revision} allowVideo={kind === "CREATIVE"} handOff={handsOff} />
         )}
-        {complete}
+        {handsOff ? null : complete}
       </span>
     );
   if (status === "IN_REVIEW") return complete;
   return null;
 }
 
-/** Reviewer: approve (existing approveTask) or send back. */
-export function StageReviewActions({ stageId }: { stageId: string }) {
+/**
+ * Admin / Operational Manager: send work back to its owner. No approval step:
+ * Writing and Creative hand off on submit. A legacy stage still In review can
+ * also be completed here (existing approveTask).
+ */
+export function StageReviewActions({ stageId, status }: { stageId: string; status: string }) {
   return (
-    <span className="flex flex-wrap gap-1.5">
-      <ActionButton label="Approve" icon={<CheckCircle2 aria-hidden="true" />} success="Approved" run={() => approveTask(stageId)} />
+    <span className="flex flex-wrap justify-end gap-1.5">
+      {status === "IN_REVIEW" ? <ActionButton label="Mark completed" icon={<CheckCircle2 aria-hidden="true" />} success="Stage completed" run={() => approveTask(stageId)} /> : null}
       <RequestChangesButton stageId={stageId} />
     </span>
   );
@@ -81,13 +87,13 @@ function RequestChangesButton({ stageId }: { stageId: string }) {
   return (
     <>
       <Button size="sm" variant="outline" className="h-8" onClick={() => setOpen(true)}>
-        <RotateCcw aria-hidden="true" /> Request changes
+        <RotateCcw aria-hidden="true" /> Send back
       </Button>
       <Dialog open={open} onOpenChange={(o) => !pending && setOpen(o)}>
         <DialogContent className="sm:max-w-md">
           <DialogHeader>
-            <DialogTitle>Request changes</DialogTitle>
-            <DialogDescription>The stage goes back to its owner. Your feedback appears in the submission history.</DialogDescription>
+            <DialogTitle>Send back for revision</DialogTitle>
+            <DialogDescription>The stage reopens for its owner. Your feedback appears in the revision history.</DialogDescription>
           </DialogHeader>
           <form
             className="grid gap-4"
@@ -97,7 +103,7 @@ function RequestChangesButton({ stageId }: { stageId: string }) {
               start(async () => {
                 const r = await requestChanges(stageId, note.trim() || null);
                 if (!r.ok) return setError(r.error);
-                toast.success("Sent back for changes");
+                toast.success("Sent back for revision");
                 setNote("");
                 setOpen(false);
               });
@@ -134,8 +140,13 @@ export function HandoverButton({ itemId }: { itemId: string }) {
   );
 }
 
-export function VerifyButton({ publicationId }: { publicationId: string }) {
-  return <ActionButton label="Verify" icon={<ShieldCheck aria-hidden="true" />} success="Publishing verified" run={() => verifyPublication(publicationId)} />;
+/**
+ * Coordinator: completes an item whose required posts are all published but
+ * that is still open (items published before 075, when completion waited for a
+ * second-person verification). New items complete on their own.
+ */
+export function CompleteWorkItemButton({ itemId }: { itemId: string }) {
+  return <ActionButton label="Mark workflow completed" icon={<CheckCircle2 aria-hidden="true" />} variant="default" success="Workflow completed" run={() => updateTaskStatus(itemId, "COMPLETED")} />;
 }
 
 export function MarkPublishedButton({ publicationId, destination }: { publicationId: string; destination: string }) {
@@ -153,7 +164,7 @@ export function MarkPublishedButton({ publicationId, destination }: { publicatio
         <DialogContent className="sm:max-w-md">
           <DialogHeader>
             <DialogTitle>Published on {destination}</DialogTitle>
-            <DialogDescription>Records when the post went live (now, unless you enter an earlier time) and completes your publishing task. Someone else verifies it.</DialogDescription>
+            <DialogDescription>Records the post link and when it went live (now, unless you enter an earlier time), and completes your posting task. When every required platform is published, the workflow is completed.</DialogDescription>
           </DialogHeader>
           <form
             className="grid gap-4"
@@ -170,7 +181,7 @@ export function MarkPublishedButton({ publicationId, destination }: { publicatio
           >
             {error ? <p role="alert" className="rounded-lg bg-destructive/10 px-3 py-2 text-sm text-destructive">{error}</p> : null}
             <div className="grid gap-1.5">
-              <Label htmlFor={`url-${publicationId}`}>Link to the live post (optional)</Label>
+              <Label htmlFor={`url-${publicationId}`}>Link to the live post</Label>
               <Input id={`url-${publicationId}`} value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://" className="h-9" />
             </div>
             <div className="grid gap-1.5">

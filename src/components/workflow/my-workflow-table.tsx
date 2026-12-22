@@ -7,11 +7,11 @@ import { NewsDeskTags } from "@/components/workflow/news-desk-tags";
 import { MarkPublishedButton, StageOwnerActions } from "@/components/workflow/workflow-actions";
 import type { MyStage } from "@/lib/data/workflow";
 import { formatDate, formatDateTime } from "@/lib/domain";
-import { stageLabelOf, workspaceHrefOf } from "@/lib/news-desk";
+import { myWorkflowLinks, stageLabelOf } from "@/lib/news-desk";
 import { cn } from "@/lib/utils";
 import { DESTINATION_LABELS } from "@/lib/workflow";
 
-type Row = MyStage;
+type Row = MyStage & { contentType?: string | null };
 
 const GRID = "xl:grid-cols-[minmax(16rem,1fr)_minmax(8rem,11rem)_6.5rem_7.5rem_8.5rem_auto]";
 /** News Desk: no Client / project column; the headline takes the space. */
@@ -19,8 +19,9 @@ const NEWS_GRID = "xl:grid-cols-[minmax(20rem,1fr)_6.5rem_7.5rem_8.5rem_auto]";
 
 /**
  * The employee's own workflow stages as a compact table. News Desk employees
- * (internal editorial work) see only the news headline; the headline and the
- * row open the item's shared workflow workspace,
+ * (internal editorial work) see only the news headline with content-type and
+ * stage badges; the headline, the row and Workspace open the item's shared
+ * workflow workspace,
  * where the full brief, writing, references and files are. Everyone else also
  * sees client / project and the brief, as before.
  */
@@ -38,23 +39,28 @@ export function MyWorkflowTable({ rows, newsDesk, retentionHours }: { rows: Row[
       </div>
       <ul className="divide-y">
         {rows.map((s) => {
-          // News Desk: the headline only (the brief and materials live in the shared workspace).
-          const desk = newsDesk && s.parentTitle ? workspaceHrefOf(s.parentId, s.stageKind) : null;
-          const main = desk ? s.parentTitle! : s.title;
+          // News Desk: headline + badges only; the headline, the row and Workspace all open the
+          // item's shared workspace (/workflow/<item>), where the brief, writing, references and files are.
+          const links = myWorkflowLinks(s, newsDesk);
+          const main = newsDesk ? s.parentTitle ?? s.title : s.title;
           const sub = newsDesk ? null : s.parentTitle;
           const scheduled = s.publication?.scheduledAt ? formatDateTime(s.publication.scheduledAt) : s.scheduledDate ? formatDate(s.scheduledDate) : null;
           return (
-            <ClickableRow key={s.id} href={desk} className={cn("grid grid-cols-[1fr_auto] items-center gap-x-3 gap-y-1.5 px-3 py-2 hover:bg-muted/40", grid)}>
+            <ClickableRow key={s.id} href={links.row} className={cn("grid grid-cols-[1fr_auto] items-center gap-x-3 gap-y-1.5 px-3 py-2 hover:bg-muted/40", grid)}>
               {/* Headline / task */}
               <div className="min-w-0">
                 <Link
-                  href={desk ?? `/tasks/${s.id}`}
+                  href={links.headline}
                   title={sub ? `${main} — ${sub}` : main}
                   className={cn("line-clamp-2 text-sm font-medium break-words hover:underline", s.status === "COMPLETED" && "text-muted-foreground line-through")}
                 >
                   {main}
                 </Link>
-                {newsDesk ? null : (
+                {newsDesk ? (
+                  <span className="flex flex-wrap items-center gap-1">
+                    <NewsDeskTags contentType={s.contentType} stageLabel={stageLabelOf(s.stageKind)} />
+                  </span>
+                ) : (
                   <span className="flex flex-wrap items-center gap-1">
                     <NewsDeskTags stageLabel={stageLabelOf(s.stageKind)} />
                     {sub ? <span className="max-w-full truncate text-[11px] text-muted-foreground">{sub}</span> : null}
@@ -94,7 +100,7 @@ export function MyWorkflowTable({ rows, newsDesk, retentionHours }: { rows: Row[
 
               {/* Actions */}
               <div className="col-span-2 flex flex-wrap items-center justify-end gap-2 xl:col-span-1">
-                {s.parentId && !desk ? <Link href={`/workflow/${s.parentId}`} className="text-xs font-medium text-primary hover:underline">Workspace →</Link> : null}
+                {links.workspace ? <Link href={links.workspace} className="text-xs font-medium text-primary hover:underline">Workspace →</Link> : null}
                 {s.publication ? <PlatformIcon destination={s.publication.destination} className="size-5" /> : null}
                 {s.publication && !s.publication.publishedAt && s.status !== "COMPLETED" ? (
                   <MarkPublishedButton publicationId={s.publication.id} destination={DESTINATION_LABELS[s.publication.destination]} />

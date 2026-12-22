@@ -1,12 +1,13 @@
 import Link from "next/link";
 
 import { PriorityBadge, StatusBadge } from "@/components/app/badges";
+import { ClickableRow } from "@/components/app/clickable-row";
 import { PlatformIcon } from "@/components/workflow/platform-icon";
 import { NewsDeskTags } from "@/components/workflow/news-desk-tags";
 import { MarkPublishedButton, StageOwnerActions } from "@/components/workflow/workflow-actions";
 import type { MyStage } from "@/lib/data/workflow";
 import { formatDate, formatDateTime } from "@/lib/domain";
-import { stageLabelOf } from "@/lib/news-desk";
+import { stageLabelOf, workspaceHrefOf } from "@/lib/news-desk";
 import { cn } from "@/lib/utils";
 import { DESTINATION_LABELS } from "@/lib/workflow";
 
@@ -18,8 +19,10 @@ const NEWS_GRID = "xl:grid-cols-[minmax(20rem,1fr)_6.5rem_7.5rem_8.5rem_auto]";
 
 /**
  * The employee's own workflow stages as a compact table. News Desk employees
- * (internal editorial work) see the news headline, content type and their
- * stage; everyone else also sees client / project.
+ * (internal editorial work) see only the news headline, content type and their
+ * stage; the headline and the row open the item's shared workflow workspace,
+ * where the full brief, writing, references and files are. Everyone else also
+ * sees client / project and the brief, as before.
  */
 export function MyWorkflowTable({ rows, newsDesk, retentionHours }: { rows: Row[]; newsDesk: boolean; retentionHours: number }) {
   const grid = newsDesk ? NEWS_GRID : GRID;
@@ -35,16 +38,17 @@ export function MyWorkflowTable({ rows, newsDesk, retentionHours }: { rows: Row[
       </div>
       <ul className="divide-y">
         {rows.map((s) => {
-          // News Desk: lead with the news headline (the item's title); the stage title goes below.
-          const main = newsDesk && s.parentTitle ? s.parentTitle : s.title;
-          const sub = newsDesk ? (s.parentTitle ? s.title : null) : s.parentTitle;
+          // News Desk: the headline only (the brief and materials live in the shared workspace).
+          const desk = newsDesk && s.parentTitle ? workspaceHrefOf(s.parentId, s.stageKind) : null;
+          const main = desk ? s.parentTitle! : s.title;
+          const sub = newsDesk ? null : s.parentTitle;
           const scheduled = s.publication?.scheduledAt ? formatDateTime(s.publication.scheduledAt) : s.scheduledDate ? formatDate(s.scheduledDate) : null;
           return (
-            <li key={s.id} className={cn("grid grid-cols-[1fr_auto] items-center gap-x-3 gap-y-1.5 px-3 py-2 hover:bg-muted/40", grid)}>
+            <ClickableRow key={s.id} href={desk} className={cn("grid grid-cols-[1fr_auto] items-center gap-x-3 gap-y-1.5 px-3 py-2 hover:bg-muted/40", grid)}>
               {/* Headline / task */}
               <div className="min-w-0">
                 <Link
-                  href={`/tasks/${s.id}`}
+                  href={desk ?? `/tasks/${s.id}`}
                   title={sub ? `${main} — ${sub}` : main}
                   className={cn("line-clamp-2 text-sm font-medium break-words hover:underline", s.status === "COMPLETED" && "text-muted-foreground line-through")}
                 >
@@ -53,10 +57,10 @@ export function MyWorkflowTable({ rows, newsDesk, retentionHours }: { rows: Row[
                 <span className="flex flex-wrap items-center gap-1">
                   <NewsDeskTags contentType={newsDesk ? s.contentType : null} stageLabel={stageLabelOf(s.stageKind)} />
                   {sub ? <span className="max-w-full truncate text-[11px] text-muted-foreground">{sub}</span> : null}
-                  {s.references ? <span className="text-[11px] text-info-foreground">{s.references} reference{s.references === 1 ? "" : "s"}</span> : null}
+                  {!newsDesk && s.references ? <span className="text-[11px] text-info-foreground">{s.references} reference{s.references === 1 ? "" : "s"}</span> : null}
                   {!newsDesk ? <span className="truncate text-[11px] text-muted-foreground xl:hidden">{s.clientName ?? "Internal"}</span> : null}
                 </span>
-                {s.parentBrief ? <span className="line-clamp-1 block text-xs text-muted-foreground" title={s.parentBrief}>{s.parentBrief}</span> : null}
+                {!newsDesk && s.parentBrief ? <span className="line-clamp-1 block text-xs text-muted-foreground" title={s.parentBrief}>{s.parentBrief}</span> : null}
               </div>
 
               {/* Client / project (not for the News Desk) */}
@@ -88,7 +92,7 @@ export function MyWorkflowTable({ rows, newsDesk, retentionHours }: { rows: Row[
 
               {/* Actions */}
               <div className="col-span-2 flex flex-wrap items-center justify-end gap-2 xl:col-span-1">
-                {s.parentId ? <Link href={`/workflow/${s.parentId}`} className="text-xs font-medium text-primary hover:underline">Workspace →</Link> : null}
+                {s.parentId && !desk ? <Link href={`/workflow/${s.parentId}`} className="text-xs font-medium text-primary hover:underline">Workspace →</Link> : null}
                 {s.publication ? <PlatformIcon destination={s.publication.destination} className="size-5" /> : null}
                 {s.publication && !s.publication.publishedAt && s.status !== "COMPLETED" ? (
                   <MarkPublishedButton publicationId={s.publication.id} destination={DESTINATION_LABELS[s.publication.destination]} />
@@ -96,7 +100,7 @@ export function MyWorkflowTable({ rows, newsDesk, retentionHours }: { rows: Row[
                   <StageOwnerActions stageId={s.id} status={s.status} retentionHours={retentionHours} kind={s.stageKind} />
                 ) : null}
               </div>
-            </li>
+            </ClickableRow>
           );
         })}
       </ul>

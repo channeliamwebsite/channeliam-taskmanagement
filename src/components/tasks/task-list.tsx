@@ -15,6 +15,7 @@ import { describeImpact } from "@/lib/deletion";
 import { formatDate, formatDateTime, isOverdue, type Priority, type TaskStatus } from "@/lib/domain";
 import { cn } from "@/lib/utils";
 import { NewsDeskTags } from "@/components/workflow/news-desk-tags";
+import { useRowLink } from "@/components/app/row-link";
 
 import { ScheduleInput } from "./schedule-input";
 import { TaskStatusSelect } from "./task-status-select";
@@ -47,6 +48,8 @@ export type TaskRow = {
   headline?: string | null;
   contentType?: string | null;
   stageLabel?: string | null;
+  /** News Desk: the item's shared workflow workspace, opened by the headline and the row. */
+  workspaceHref?: string | null;
 };
 
 type Node = TaskRow & { children: Node[] };
@@ -90,6 +93,7 @@ export function TaskList({
   newsDesk?: boolean;
 }) {
   const grid = newsDesk ? NEWS_GRID : GRID;
+  const rowLink = useRowLink();
   const tree = useMemo(() => buildTree(tasks), [tasks]);
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
   const [selected, setSelected] = useState<Set<string>>(new Set());
@@ -130,6 +134,9 @@ export function TaskList({
     const total = node.subtaskTotal ?? node.children.length;
     const done = node.subtaskDone ?? node.children.filter((c) => c.status === "COMPLETED").length;
     const where = [node.clientName, node.projectName].filter(Boolean).join(" · ");
+    // News Desk workflow stages: headline only; it and the row open the shared workspace.
+    const desk = newsDesk && node.headline ? node : null;
+    const href = desk?.workspaceHref ?? `/tasks/${node.id}`;
 
     return (
       <li key={node.id}>
@@ -138,7 +145,9 @@ export function TaskList({
             "grid grid-cols-[1fr_auto] items-center gap-x-3 gap-y-1.5 px-3 py-2 hover:bg-muted/40",
             grid,
             depth > 0 && "bg-muted/15",
+            desk?.workspaceHref && "cursor-pointer",
           )}
+          onClick={desk ? rowLink(desk.workspaceHref) : undefined}
         >
           {/* Task */}
           <div className="flex min-w-0 items-center gap-1.5" style={{ paddingLeft: `${depth * 1.25}rem` }}>
@@ -172,19 +181,18 @@ export function TaskList({
             )}
             <div className="min-w-0">
               <Link
-                href={`/tasks/${node.id}`}
-                title={newsDesk && node.headline ? `${node.headline} — ${node.title}` : node.title}
+                href={href}
+                title={desk ? desk.headline! : node.title}
                 className={cn(
                   "line-clamp-2 text-sm font-medium break-words hover:underline",
-                  !(newsDesk && node.headline) && "xl:block xl:truncate",
+                  !desk && "xl:block xl:truncate",
                   node.status === "COMPLETED" && "text-muted-foreground line-through",
                 )}
               >
-                {newsDesk && node.headline ? node.headline : node.title}
+                {desk ? desk.headline : node.title}
               </Link>
               <span className="flex flex-wrap items-center gap-1">
                 {newsDesk ? <NewsDeskTags contentType={node.contentType} stageLabel={node.stageLabel} /> : null}
-                {newsDesk && node.headline ? <span className="truncate text-[11px] text-muted-foreground">{node.title}</span> : null}
                 {total ? (
                   <span className="text-[11px] text-muted-foreground tabular-nums">
                     {done}/{total} subtasks done

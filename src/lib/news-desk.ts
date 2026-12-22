@@ -52,11 +52,21 @@ export function isNewsDeskEmployee(role: string, departmentCode: string | null |
   return role === "INDIVIDUAL" && departmentCode === NEWS_DESK_CODE;
 }
 
-/** Adds headline / content type / stage to the rows that have them; other rows unchanged. */
-export function withNewsDesk<T extends { id: string }>(
-  rows: T[],
-  info: Map<string, { headline: string | null; contentType: string | null; stageLabel: string | null }>,
-): (T & { headline?: string | null; contentType?: string | null; stageLabel?: string | null })[] {
+export type NewsDeskInfo = {
+  headline: string | null;
+  contentType: string | null;
+  stageLabel: string | null;
+  /** The shared workflow workspace of the stage's item (/workflow/<item>): brief, writing, references, files. */
+  workspaceHref: string | null;
+};
+
+/** The shared workspace for a workflow stage, or null for an ordinary task. */
+export function workspaceHrefOf(parentTaskId: string | null, stageKind: string | null): string | null {
+  return parentTaskId && stageKind ? `/workflow/${parentTaskId}` : null;
+}
+
+/** Adds headline / content type / stage / workspace link to the rows that have them; other rows unchanged. */
+export function withNewsDesk<T extends { id: string }>(rows: T[], info: Map<string, NewsDeskInfo>): (T & Partial<NewsDeskInfo>)[] {
   return rows.map((r) => {
     const i = info.get(r.id);
     return i ? { ...r, ...i } : r;

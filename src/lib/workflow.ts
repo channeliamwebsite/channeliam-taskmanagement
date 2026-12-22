@@ -66,9 +66,9 @@ export type PipelineStage = "RECEIVED" | "PRODUCTION" | "APPROVAL" | "PUBLISHING
 export const PIPELINE_LABELS: Record<PipelineStage, string> = {
   RECEIVED: "Received",
   PRODUCTION: "In production",
-  APPROVAL: "Awaiting approval",
+  APPROVAL: "Submitted",
   PUBLISHING: "Publishing",
-  VERIFICATION: "Awaiting verification",
+  VERIFICATION: "Ready to complete",
   DONE: "Published",
   CANCELLED: "Cancelled",
 };

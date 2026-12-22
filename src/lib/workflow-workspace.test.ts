@@ -32,6 +32,11 @@ describe("approvedSubmission", () => {
     const list = [e("APPROVED", "5"), e("SUBMITTED", "4"), e("CHANGES", "3"), e("SUBMITTED", "2")];
     assert.equal(approvedSubmission(list)?.at, "4");
   });
+  it("hand-off: a stage sent back after completion has no final version until resubmitted", () => {
+    const sentBack = [e("CHANGES", "3"), e("APPROVED", "2"), e("SUBMITTED", "1")];
+    assert.equal(approvedSubmission(sentBack), null);
+    assert.equal(approvedSubmission([e("APPROVED", "5"), e("SUBMITTED", "4"), ...sentBack])?.at, "4");
+  });
   it("is null before approval or after a reopen", () => {
     assert.equal(approvedSubmission([e("SUBMITTED", "1")]), null);
     assert.equal(approvedSubmission([e("SUBMITTED", "3"), e("APPROVED", "2"), e("SUBMITTED", "1")]), null);
@@ -46,5 +51,6 @@ describe("workspacePhases", () => {
     assert.equal(at(["COMPLETED"], ["IN_REVIEW"], []), "done,active,waiting,waiting");
     assert.equal(at(["COMPLETED"], ["COMPLETED"], [{ publishedAt: null, verifiedAt: null }]), "done,done,active,waiting");
     assert.equal(at(["COMPLETED"], ["COMPLETED"], [{ publishedAt: "x", verifiedAt: "y" }], true), "done,done,done,done");
+    assert.equal(at(["COMPLETED"], ["COMPLETED"], [{ publishedAt: "x", verifiedAt: null }]), "done,done,done,waiting", "published is enough (075)");
   });
 });

@@ -8,6 +8,22 @@ import { cleanWriting, encodeWriting } from "@/lib/workflow-workspace";
 import { NOT_PERMITTED, dbError, fail, getActor, isUuid, ok, type ActionResult } from "./shared";
 import { updateTaskStatus } from "./tasks";
 
+/** Workflow production stages hand off on submit; no approval step. */
+const HANDOFF_KINDS = new Set(["WRITING", "CREATIVE"]);
+
+/**
+ * Hands a submitted stage off: IN_REVIEW -> COMPLETED by its owner (067). The
+ * IN_REVIEW step stays so the status history records the submission (the
+ * revision timeline and 074's file retention read it); completing it shares
+ * the work with the next stage and, after the last production stage, starts
+ * the publishing handover (064).
+ */
+async function handOff(stageId: string): Promise<ActionResult> {
+  const done = await updateTaskStatus(stageId, "COMPLETED");
+  if (done.ok) return done;
+  return fail(`Your work was submitted, but the stage could not be completed: ${done.error} Use Mark completed to hand it off.`);
+}
+
 /**
  * Sends a stage for verification (existing IN_PROGRESS -> IN_REVIEW
  * transition) together with uploaded images and links. Attachments are
@@ -22,6 +38,8 @@ export async function submitForVerification(stageId: string, items: unknown): Pr
   if (!isUuid(stageId)) return fail("Invalid task.");
   const parsed = validateSubmission(stageId, items);
   if (!parsed.ok) return fail(parsed.error);
+  const { data: stage } = await actor.supabase.from("tasks").select("stage_kind, parent_task_id").eq("id", stageId).maybeSingle();
+  const handsOff = Boolean(stage?.parent_task_id && stage.stage_kind && HANDOFF_KINDS.has(stage.stage_kind));
 
   const submission = crypto.randomUUID();
   if (parsed.items.length) {
@@ -40,11 +58,13 @@ export async function submitForVerification(stageId: string, items: unknown): Pr
     const paths = parsed.items.flatMap((i) => (i.kind !== "LINK" ? [i.path] : []));
     await supabaseAttachmentStorage(actor.supabase).remove(paths);
   }
-  return status;
+  if (!status.ok || !handsOff) return status;
+  return handOff(stageId);
 }
 
 /**
- * Writing stage (074): submits headline / caption / description for review.
+ * Writing stage (074): submits headline / caption / description and hands it
+ * off to the creative and posting team (no approval step).
  * Stored as a comment on the stage (permanent, visible to every workflow
  * participant through 074's read policies), then the same IN_PROGRESS ->
  * IN_REVIEW transition as any submission. Only the stage's own assignee may
@@ -93,8 +113,9 @@ export async function submitWriting(stageId: string, input: unknown, items: unkn
       await actor.supabase.from("task_attachments").delete().eq("task_id", stageId).eq("submission_id", submission);
       await supabaseAttachmentStorage(actor.supabase).remove(parsed.items.flatMap((i) => (i.kind !== "LINK" ? [i.path] : [])));
     }
+    return status;
   }
-  return status;
+  return handOff(stageId);
 }
 
 /** Removes images the caller uploaded but did not submit (storage RLS: own, unused objects only). */

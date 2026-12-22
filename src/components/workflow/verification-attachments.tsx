@@ -107,8 +107,8 @@ export function AttachmentGrid({ items, empty }: { items: VerificationAttachment
 const ENTRY_STYLE: Record<TimelineEntry["type"], { label: string; dot: string }> = {
   SUBMITTED: { label: "Submitted for review", dot: "bg-primary" },
   SHARED: { label: "Files shared", dot: "bg-muted-foreground" },
-  CHANGES: { label: "Changes requested", dot: "bg-amber-500" },
-  APPROVED: { label: "Approved", dot: "bg-emerald-500" },
+  CHANGES: { label: "Sent back", dot: "bg-amber-500" },
+  APPROVED: { label: "Completed", dot: "bg-emerald-500" },
 };
 
 /** Employee submissions: per stage, newest first: submissions with files, send-backs with feedback, approval. */

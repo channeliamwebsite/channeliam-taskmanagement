@@ -19,9 +19,9 @@ import { WorkItemRow, canCoordinate, loadFormOptions } from "./_shared";
 export const metadata: Metadata = { title: "Workflow" };
 
 const TABS: { key: string; type: WorkflowType; icon: typeof Newspaper; blurb: string }[] = [
-  { key: "news", type: "NEWS", icon: Newspaper, blurb: "Receipt → writing → creatives → approval → publishing" },
-  { key: "creative", type: "CREATIVE", icon: Palette, blurb: "Request → design → approval → handover to publishing" },
-  { key: "digital", type: "DIGITAL", icon: Megaphone, blurb: "Website and social publishing, verification" },
+  { key: "news", type: "NEWS", icon: Newspaper, blurb: "Writing → creative → posting, handed off automatically" },
+  { key: "creative", type: "CREATIVE", icon: Palette, blurb: "Request → design → handover to posting" },
+  { key: "digital", type: "DIGITAL", icon: Megaphone, blurb: "Website and social publishing" },
 ];
 const STAGE_ICONS = { RECEIVED: Inbox, PRODUCTION: Hammer, APPROVAL: Clock, PUBLISHING: Send, VERIFICATION: ShieldCheck, DONE: CheckCircle2, CANCELLED: Inbox } as const;
 const ORDER: PipelineStage[] = ["RECEIVED", "PRODUCTION", "APPROVAL", "PUBLISHING", "VERIFICATION", "DONE"];
@@ -36,7 +36,7 @@ export default async function WorkflowPage({ searchParams }: PageProps<"/workflo
     const [mine, newsDesk] = await Promise.all([listMyStages(session.user.id), isNewsDesk(session)]);
     return (
       <>
-        <PageHeader title="My workflow" description={newsDesk ? "Your writing, creative and publishing stages for each story. Mark a stage completed when it is done, or submit it for review first." : "Your writing, creative and publishing stages across every client. Mark a stage completed when it is done, or submit it for review first."} />
+        <PageHeader title="My workflow" description={newsDesk ? "Your writing, creative and posting stages for each story. Submitting your work hands it to the next person automatically." : "Your writing, creative and posting stages across every client. Submitting your work hands it to the next person automatically."} />
         {mine.length === 0 ? (
           <EmptyState icon={Workflow} title="No workflow stages" description="Stages assigned to you will appear here and in My Tasks." />
         ) : (
@@ -61,7 +61,7 @@ export default async function WorkflowPage({ searchParams }: PageProps<"/workflo
     <>
       <PageHeader
         title="Workflow"
-        description={role === "SUPER_ADMIN" ? "Read-only oversight of every request from receipt to verified publishing." : "Every request from receipt to verified publishing, in one place."}
+        description={role === "SUPER_ADMIN" ? "Read-only oversight of every request from receipt to publishing." : "Every request from receipt to publishing, in one place."}
         actions={
           <>
             <Link href="/workflow/publishing" className="text-sm font-medium text-primary hover:underline">Publishing queue →</Link>

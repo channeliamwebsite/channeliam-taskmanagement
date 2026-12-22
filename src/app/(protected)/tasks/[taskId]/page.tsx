@@ -164,7 +164,7 @@ export default async function TaskPage({ params }: PageProps<"/tasks/[taskId]">)
             <>
               {task.parentTaskId ? (
                 <Link href={`/workflow/${task.parentTaskId}`} className="rounded-lg border border-primary/30 bg-primary/5 px-4 py-3 text-sm font-medium text-primary hover:bg-primary/10">
-                  Open the shared workflow workspace → approved writing, creative and posting for the whole item
+                  Open the shared workflow workspace → final writing, creative and posting for the whole item
                 </Link>
               ) : null}
               {files.brief ? (
@@ -180,13 +180,13 @@ export default async function TaskPage({ params }: PageProps<"/tasks/[taskId]">)
                 <AttachmentGrid items={files.references} empty="No reference materials for this item." />
               </Section>
               <Section
-                title="Submissions and review feedback"
+                title="Submissions and revision history"
                 action={
                   task.status === "IN_PROGRESS" && canUpdateStatus && session.profile.role !== "SUPER_ADMIN" && task.assignees.some((a) => a.userId === session.user.id) ? (
                     task.stageKind === "WRITING" ? (
                       <SubmitWritingButton stageId={task.id} revision={revision} initial={lastWriting?.type === "SUBMITTED" ? lastWriting.writing : null} />
                     ) : (
-                      <SubmitForVerificationButton stageId={task.id} retentionHours={retentionHours()} revision={revision} allowVideo={task.stageKind === "CREATIVE"} />
+                      <SubmitForVerificationButton stageId={task.id} retentionHours={retentionHours()} revision={revision} allowVideo={task.stageKind === "CREATIVE"} handOff={task.stageKind === "CREATIVE"} />
                     )
                   ) : null
                 }

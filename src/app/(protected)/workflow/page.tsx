@@ -6,7 +6,7 @@ import { EmptyState, PageHeader, Section } from "@/components/app/page-header";
 import { StatCard } from "@/components/dashboard/widgets";
 import { NewWorkItemButton } from "@/components/workflow/new-work-item-button";
 import { MyWorkflowTable } from "@/components/workflow/my-workflow-table";
-import { isNewsDesk } from "@/lib/data/news-desk";
+import { isNewsDesk, newsDeskInfo } from "@/lib/data/news-desk";
 import { listMyStages, listWorkItems } from "@/lib/data/workflow";
 import { cn } from "@/lib/utils";
 import { retentionHours } from "@/lib/verification-attachments";
@@ -34,6 +34,9 @@ export default async function WorkflowPage({ searchParams }: PageProps<"/workflo
   // Individuals: their own stages and publishing tasks across every client.
   if (role === "INDIVIDUAL") {
     const [mine, newsDesk] = await Promise.all([listMyStages(session.user.id), isNewsDesk(session)]);
+    // News Desk: content type from the item's stage titles (UI only).
+    const desk = newsDesk ? await newsDeskInfo(mine.map((m) => ({ id: m.id, parentTaskId: m.parentId, stageKind: m.stageKind }))) : new Map();
+    const rows = mine.map((m) => ({ ...m, contentType: desk.get(m.id)?.contentType ?? null }));
     return (
       <>
         <PageHeader title="My workflow" description={newsDesk ? "Your writing, creative and publishing stages for each story. Mark a stage completed when it is done, or submit it for review first." : "Your writing, creative and publishing stages across every client. Mark a stage completed when it is done, or submit it for review first."} />
@@ -41,7 +44,7 @@ export default async function WorkflowPage({ searchParams }: PageProps<"/workflo
           <EmptyState icon={Workflow} title="No workflow stages" description="Stages assigned to you will appear here and in My Tasks." />
         ) : (
           <Section title={`Assigned to me (${mine.length})`} icon={Workflow}>
-            <MyWorkflowTable rows={mine} newsDesk={newsDesk} retentionHours={retentionHours()} />
+            <MyWorkflowTable rows={rows} newsDesk={newsDesk} retentionHours={retentionHours()} />
           </Section>
         )}
       </>

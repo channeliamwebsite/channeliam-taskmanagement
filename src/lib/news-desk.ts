@@ -72,3 +72,18 @@ export function withNewsDesk<T extends { id: string }>(rows: T[], info: Map<stri
     return i ? { ...r, ...i } : r;
   });
 }
+
+/**
+ * Where a My Workflow row leads. The Workspace button always opens the item's
+ * shared workspace. For the News Desk the headline and the row open that same
+ * workspace; for other departments the title opens the stage's task page and
+ * the row itself is not a link (unchanged).
+ */
+export function myWorkflowLinks(row: { id: string; parentId: string | null; stageKind: string | null }, newsDesk: boolean) {
+  const workspace = workspaceHrefOf(row.parentId, row.stageKind);
+  return {
+    workspace,
+    headline: (newsDesk ? workspace : null) ?? `/tasks/${row.id}`,
+    row: newsDesk ? workspace : null,
+  };
+}

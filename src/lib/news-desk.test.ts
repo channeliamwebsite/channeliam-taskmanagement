@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { contentTypeOf, isNewsDeskEmployee, stageLabelOf, withNewsDesk, workspaceHrefOf } from "./news-desk.ts";
+import { contentTypeOf, isNewsDeskEmployee, myWorkflowLinks, stageLabelOf, withNewsDesk, workspaceHrefOf } from "./news-desk.ts";
 
 test("news desk: content type from the item's stage titles", () => {
   assert.equal(contentTypeOf([{ stageKind: "WRITING", title: "Content writing" }, { stageKind: "CREATIVE", title: "Poster" }]), "Poster + Article");
@@ -40,4 +40,20 @@ test("news desk: a workflow stage opens its item's shared workspace; ordinary ta
   assert.equal(workspaceHrefOf("i1", "PUBLISHING"), "/workflow/i1");
   assert.equal(workspaceHrefOf(null, "WRITING"), null);
   assert.equal(workspaceHrefOf("p1", null), null, "a plain subtask keeps its task page");
+});
+
+test("my workflow: News Desk headline, row and Workspace open the same workflow workspace", () => {
+  const stage = { id: "stage-1", parentId: "item-9", stageKind: "WRITING" };
+  const desk = myWorkflowLinks(stage, true);
+  assert.equal(desk.headline, "/workflow/item-9", "the item id, not the stage id");
+  assert.equal(desk.row, "/workflow/item-9");
+  assert.equal(desk.workspace, "/workflow/item-9");
+  assert.equal(myWorkflowLinks({ ...stage, stageKind: "PUBLISHING" }, true).headline, "/workflow/item-9", "posting too");
+});
+
+test("my workflow: other departments keep their task-page title and plain row", () => {
+  const other = myWorkflowLinks({ id: "stage-1", parentId: "item-9", stageKind: "CREATIVE" }, false);
+  assert.equal(other.headline, "/tasks/stage-1");
+  assert.equal(other.row, null);
+  assert.equal(other.workspace, "/workflow/item-9", "the Workspace button is unchanged");
 });

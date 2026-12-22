@@ -14,7 +14,6 @@ import { bulkDeleteTasks, getBulkTaskDeletionImpact } from "@/lib/actions/tasks"
 import { describeImpact } from "@/lib/deletion";
 import { formatDate, formatDateTime, isOverdue, type Priority, type TaskStatus } from "@/lib/domain";
 import { cn } from "@/lib/utils";
-import { NewsDeskTags } from "@/components/workflow/news-desk-tags";
 import { useRowLink } from "@/components/app/row-link";
 
 import { ScheduleInput } from "./schedule-input";
@@ -192,7 +191,6 @@ export function TaskList({
                 {desk ? desk.headline : node.title}
               </Link>
               <span className="flex flex-wrap items-center gap-1">
-                {newsDesk ? <NewsDeskTags contentType={node.contentType} stageLabel={node.stageLabel} /> : null}
                 {total ? (
                   <span className="text-[11px] text-muted-foreground tabular-nums">
                     {done}/{total} subtasks done

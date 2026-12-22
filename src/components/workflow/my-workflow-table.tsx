@@ -11,7 +11,7 @@ import { stageLabelOf, workspaceHrefOf } from "@/lib/news-desk";
 import { cn } from "@/lib/utils";
 import { DESTINATION_LABELS } from "@/lib/workflow";
 
-type Row = MyStage & { contentType?: string | null };
+type Row = MyStage;
 
 const GRID = "xl:grid-cols-[minmax(16rem,1fr)_minmax(8rem,11rem)_6.5rem_7.5rem_8.5rem_auto]";
 /** News Desk: no Client / project column; the headline takes the space. */
@@ -19,8 +19,8 @@ const NEWS_GRID = "xl:grid-cols-[minmax(20rem,1fr)_6.5rem_7.5rem_8.5rem_auto]";
 
 /**
  * The employee's own workflow stages as a compact table. News Desk employees
- * (internal editorial work) see only the news headline, content type and their
- * stage; the headline and the row open the item's shared workflow workspace,
+ * (internal editorial work) see only the news headline; the headline and the
+ * row open the item's shared workflow workspace,
  * where the full brief, writing, references and files are. Everyone else also
  * sees client / project and the brief, as before.
  */
@@ -54,12 +54,14 @@ export function MyWorkflowTable({ rows, newsDesk, retentionHours }: { rows: Row[
                 >
                   {main}
                 </Link>
-                <span className="flex flex-wrap items-center gap-1">
-                  <NewsDeskTags contentType={newsDesk ? s.contentType : null} stageLabel={stageLabelOf(s.stageKind)} />
-                  {sub ? <span className="max-w-full truncate text-[11px] text-muted-foreground">{sub}</span> : null}
-                  {!newsDesk && s.references ? <span className="text-[11px] text-info-foreground">{s.references} reference{s.references === 1 ? "" : "s"}</span> : null}
-                  {!newsDesk ? <span className="truncate text-[11px] text-muted-foreground xl:hidden">{s.clientName ?? "Internal"}</span> : null}
-                </span>
+                {newsDesk ? null : (
+                  <span className="flex flex-wrap items-center gap-1">
+                    <NewsDeskTags stageLabel={stageLabelOf(s.stageKind)} />
+                    {sub ? <span className="max-w-full truncate text-[11px] text-muted-foreground">{sub}</span> : null}
+                    {s.references ? <span className="text-[11px] text-info-foreground">{s.references} reference{s.references === 1 ? "" : "s"}</span> : null}
+                    <span className="truncate text-[11px] text-muted-foreground xl:hidden">{s.clientName ?? "Internal"}</span>
+                  </span>
+                )}
                 {!newsDesk && s.parentBrief ? <span className="line-clamp-1 block text-xs text-muted-foreground" title={s.parentBrief}>{s.parentBrief}</span> : null}
               </div>
 

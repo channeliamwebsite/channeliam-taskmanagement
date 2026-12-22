@@ -3,16 +3,14 @@ import type { Metadata } from "next";
 import Link from "next/link";
 
 import { EmptyState, PageHeader, Section } from "@/components/app/page-header";
-import { StatusBadge } from "@/components/app/badges";
 import { StatCard } from "@/components/dashboard/widgets";
 import { NewWorkItemButton } from "@/components/workflow/new-work-item-button";
-import { PlatformIcon } from "@/components/workflow/platform-icon";
-import { MarkPublishedButton, StageOwnerActions } from "@/components/workflow/workflow-actions";
+import { MyWorkflowTable } from "@/components/workflow/my-workflow-table";
+import { isNewsDesk, newsDeskInfo } from "@/lib/data/news-desk";
 import { listMyStages, listWorkItems } from "@/lib/data/workflow";
-import { formatDate } from "@/lib/domain";
 import { cn } from "@/lib/utils";
 import { retentionHours } from "@/lib/verification-attachments";
-import { DESTINATION_LABELS, PIPELINE_LABELS, STAGE_LABELS, WORKFLOW_LABELS, type PipelineStage, type WorkflowType } from "@/lib/workflow";
+import { PIPELINE_LABELS, WORKFLOW_LABELS, type PipelineStage, type WorkflowType } from "@/lib/workflow";
 
 import { getPageContext } from "../_components/context";
 import { countAttachments } from "@/lib/data/verification";
@@ -35,41 +33,18 @@ export default async function WorkflowPage({ searchParams }: PageProps<"/workflo
 
   // Individuals: their own stages and publishing tasks across every client.
   if (role === "INDIVIDUAL") {
-    const mine = await listMyStages(session.user.id);
+    const [mine, newsDesk] = await Promise.all([listMyStages(session.user.id), isNewsDesk(session)]);
+    // News Desk: content type from the item's stage titles (UI only).
+    const desk = newsDesk ? await newsDeskInfo(mine.map((m) => ({ id: m.id, parentTaskId: m.parentId, stageKind: m.stageKind }))) : new Map();
+    const rows = mine.map((m) => ({ ...m, contentType: desk.get(m.id)?.contentType ?? null }));
     return (
       <>
-        <PageHeader title="My workflow" description="Your writing, creative and publishing stages across every client. Mark a stage completed when it is done, or submit it for review first." />
+        <PageHeader title="My workflow" description={newsDesk ? "Your writing, creative and publishing stages for each story. Mark a stage completed when it is done, or submit it for review first." : "Your writing, creative and publishing stages across every client. Mark a stage completed when it is done, or submit it for review first."} />
         {mine.length === 0 ? (
           <EmptyState icon={Workflow} title="No workflow stages" description="Stages assigned to you will appear here and in My Tasks." />
         ) : (
           <Section title={`Assigned to me (${mine.length})`} icon={Workflow}>
-            <ul className="-my-2 divide-y divide-border/70">
-              {mine.map((s) => (
-                <li key={s.id} className="flex flex-wrap items-center justify-between gap-3 py-2.5">
-                  <Link href={`/tasks/${s.id}`} className="min-w-0">
-                    <span className="block text-xs text-muted-foreground">
-                      {STAGE_LABELS[s.stageKind]} · {s.clientName ?? "Internal"}
-                      {s.parentTitle ? ` · ${s.parentTitle}` : ""}
-                      {s.publication?.scheduledAt ? ` · scheduled ${new Date(s.publication.scheduledAt).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}` : ""}
-                      {s.dueDate ? ` · due ${formatDate(s.dueDate)}` : ""}
-                    </span>
-                    <span className="font-medium hover:underline">{s.title}</span>
-                    {s.parentBrief ? <span className="line-clamp-2 block text-sm text-muted-foreground whitespace-pre-line">{s.parentBrief}</span> : null}
-                    {s.references ? <span className="block text-xs text-info-foreground">{s.references} reference{s.references === 1 ? "" : "s"} from the coordinator</span> : null}
-                  </Link>
-                  <span className="flex items-center gap-2">
-                    {s.parentId ? <Link href={`/workflow/${s.parentId}`} className="text-xs font-medium text-primary hover:underline">Shared workspace →</Link> : null}
-                    {s.publication ? <PlatformIcon destination={s.publication.destination} className="size-5" /> : null}
-                    <StatusBadge status={s.status} />
-                    {s.publication && !s.publication.publishedAt && s.status !== "COMPLETED" ? (
-                      <MarkPublishedButton publicationId={s.publication.id} destination={DESTINATION_LABELS[s.publication.destination]} />
-                    ) : s.stageKind !== "PUBLISHING" ? (
-                      <StageOwnerActions stageId={s.id} status={s.status} retentionHours={retentionHours()} kind={s.stageKind} />
-                    ) : null}
-                  </span>
-                </li>
-              ))}
-            </ul>
+            <MyWorkflowTable rows={rows} newsDesk={newsDesk} retentionHours={retentionHours()} />
           </Section>
         )}
       </>

@@ -10,7 +10,9 @@ import { listClientOptions } from "@/lib/data/clients";
 import { listMyCollaborationProjectIds } from "@/lib/data/collaborators";
 import { listProjectOptions } from "@/lib/data/projects";
 import { TaskPager } from "@/components/tasks/task-pager";
+import { isNewsDesk, newsDeskInfo } from "@/lib/data/news-desk";
 import { listTasks, listTasksPage, toTaskRows, type TaskSummary } from "@/lib/data/tasks";
+import { withNewsDesk } from "@/lib/news-desk";
 import { createClient } from "@/lib/supabase/server";
 import { departmentWorkspacesOf, getCompanyWideMembers, getMyWorkspaces, getWorkspaceMembers, workspaceToday } from "@/lib/data/workspace";
 import { displayName, isPriority, isTaskStatus } from "@/lib/domain";
@@ -130,7 +132,10 @@ export default async function TasksPage({ searchParams }: PageProps<"/tasks">) {
     externalPromise,
   ]);
 
-  const rows = toTaskRows(tasks, session, today);
+  // News Desk employees: headline, content type and stage instead of client / project.
+  const newsDesk = await isNewsDesk(session);
+  const deskInfo = newsDesk ? await newsDeskInfo([...tasks, ...externalTasks]) : new Map();
+  const rows = withNewsDesk(toTaskRows(tasks, session, today), deskInfo);
   const canAssign = session.permissions.assignTasks;
   const memberOptions = members.map((m) => ({
     userId: m.userId,
@@ -157,7 +162,7 @@ export default async function TasksPage({ searchParams }: PageProps<"/tasks">) {
       })
     : clients;
   const title = view === "board" ? "Task Board" : scope === "mine" ? "My Tasks" : "Tasks";
-  const external = externalTasks.length ? toTaskRows(externalTasks, session) : [];
+  const external = externalTasks.length ? withNewsDesk(toTaskRows(externalTasks, session), deskInfo) : [];
 
   return (
     <>
@@ -195,13 +200,13 @@ export default async function TasksPage({ searchParams }: PageProps<"/tasks">) {
       ) : view === "board" ? (
         <TaskBoard tasks={rows} today={today} />
       ) : (
-        <TaskList tasks={rows} today={today} selectable />
+        <TaskList tasks={rows} today={today} selectable newsDesk={newsDesk} />
       )}
       <TaskPager page={currentPage} pageCount={pageCount} total={total} />
       {external.length ? (
         <Section title={`From other workspaces (${external.length})`} className="mt-6">
           <p className="mb-2 text-xs text-muted-foreground">Tasks assigned to you in projects you were given access to.</p>
-          <TaskList tasks={external} today={today} />
+          <TaskList tasks={external} today={today} newsDesk={newsDesk} />
         </Section>
       ) : null}
     </>

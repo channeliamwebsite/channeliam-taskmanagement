@@ -14,6 +14,7 @@ import { bulkDeleteTasks, getBulkTaskDeletionImpact } from "@/lib/actions/tasks"
 import { describeImpact } from "@/lib/deletion";
 import { formatDate, formatDateTime, isOverdue, type Priority, type TaskStatus } from "@/lib/domain";
 import { cn } from "@/lib/utils";
+import { NewsDeskTags } from "@/components/workflow/news-desk-tags";
 
 import { ScheduleInput } from "./schedule-input";
 import { TaskStatusSelect } from "./task-status-select";
@@ -42,6 +43,10 @@ export type TaskRow = {
   flags?: { label: string; tone: "red" | "amber" | "blue" }[];
   /** Whether the viewer may delete this task (mirrors the RLS delete policy). Only used when `selectable`. */
   canDelete?: boolean;
+  /** News Desk view (UI only): the workflow item's headline, content type and the viewer's stage. */
+  headline?: string | null;
+  contentType?: string | null;
+  stageLabel?: string | null;
 };
 
 type Node = TaskRow & { children: Node[] };
@@ -60,6 +65,8 @@ function buildTree(rows: TaskRow[]): Node[] {
 
 const GRID =
   "xl:grid-cols-[minmax(14rem,1fr)_minmax(8rem,11rem)_6.5rem_6.5rem_8rem_9rem_6.5rem]";
+/** News Desk: no Client / project column; the task column takes the space. */
+const NEWS_GRID = "xl:grid-cols-[minmax(18rem,1fr)_6.5rem_6.5rem_8rem_9rem_6.5rem]";
 
 const TONES = {
   red: "bg-red-50 text-red-700",
@@ -73,12 +80,16 @@ export function TaskList({
   today,
   /** Opt-in: checkboxes, a "select all" + delete toolbar, and a bulk-delete confirmation. Off everywhere this isn't passed, so every other page using TaskList is unchanged. */
   selectable = false,
+  /** News Desk employees: headline, content type and stage instead of client / project. */
+  newsDesk = false,
 }: {
   tasks: TaskRow[];
   showProject?: boolean;
   today: string;
   selectable?: boolean;
+  newsDesk?: boolean;
 }) {
+  const grid = newsDesk ? NEWS_GRID : GRID;
   const tree = useMemo(() => buildTree(tasks), [tasks]);
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
   const [selected, setSelected] = useState<Set<string>>(new Set());
@@ -125,7 +136,7 @@ export function TaskList({
         <div
           className={cn(
             "grid grid-cols-[1fr_auto] items-center gap-x-3 gap-y-1.5 px-3 py-2 hover:bg-muted/40",
-            GRID,
+            grid,
             depth > 0 && "bg-muted/15",
           )}
         >
@@ -162,14 +173,18 @@ export function TaskList({
             <div className="min-w-0">
               <Link
                 href={`/tasks/${node.id}`}
+                title={newsDesk && node.headline ? `${node.headline} — ${node.title}` : node.title}
                 className={cn(
-                  "line-clamp-2 text-sm font-medium break-words hover:underline xl:block xl:truncate",
+                  "line-clamp-2 text-sm font-medium break-words hover:underline",
+                  !(newsDesk && node.headline) && "xl:block xl:truncate",
                   node.status === "COMPLETED" && "text-muted-foreground line-through",
                 )}
               >
-                {node.title}
+                {newsDesk && node.headline ? node.headline : node.title}
               </Link>
               <span className="flex flex-wrap items-center gap-1">
+                {newsDesk ? <NewsDeskTags contentType={node.contentType} stageLabel={node.stageLabel} /> : null}
+                {newsDesk && node.headline ? <span className="truncate text-[11px] text-muted-foreground">{node.title}</span> : null}
                 {total ? (
                   <span className="text-[11px] text-muted-foreground tabular-nums">
                     {done}/{total} subtasks done
@@ -180,13 +195,13 @@ export function TaskList({
                     {f.label}
                   </span>
                 ))}
-                {showProject && where ? <span className="truncate text-[11px] text-muted-foreground xl:hidden">{where}</span> : null}
+                {showProject && !newsDesk && where ? <span className="truncate text-[11px] text-muted-foreground xl:hidden">{where}</span> : null}
               </span>
             </div>
           </div>
 
-          {/* Client / project */}
-          <div className="hidden min-w-0 xl:block">
+          {/* Client / project (not for the News Desk) */}
+          <div className={cn("hidden min-w-0", !newsDesk && "xl:block")}>
             {showProject ? (
               <>
                 <span className="block truncate text-xs">{node.projectName ?? "—"}</span>
@@ -269,11 +284,11 @@ export function TaskList({
       <div
         className={cn(
           "hidden gap-x-3 border-b bg-muted/40 px-3 py-2 text-xs font-medium text-muted-foreground xl:grid",
-          GRID,
+          grid,
         )}
       >
-        <span className="pl-6">Task</span>
-        <span>Client / project</span>
+        <span className="pl-6">{newsDesk ? "Headline / task" : "Task"}</span>
+        {newsDesk ? null : <span>Client / project</span>}
         <span>Assignee</span>
         <span>Priority</span>
         <span>Status</span>

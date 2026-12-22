@@ -417,6 +417,7 @@ export async function loadTurnaround(from: string, to: string): Promise<Turnarou
 
 export type MyStage = {
   id: string; title: string; status: TaskStatus; stageKind: StageKind; dueDate: string | null; createdAt: string;
+  priority: Priority; scheduledDate: string | null; projectName: string | null;
   parentId: string | null; parentTitle: string | null; parentBrief: string | null; references: number; clientName: string | null; publication: { id: string; destination: Destination; scheduledAt: string | null; publishedAt: string | null } | null;
 };
 
@@ -426,7 +427,7 @@ export async function listMyStages(userId: string): Promise<MyStage[]> {
   const since = new Date(Date.now() - 7 * 86_400_000).toISOString();
   const { data, error } = await supabase
     .from("tasks")
-    .select(`id, title, status, stage_kind, due_date, created_at, parent_task_id,
+    .select(`id, title, status, priority, scheduled_date, stage_kind, due_date, created_at, parent_task_id,
       project:projects!tasks_project_id_fkey(name, client_name, client:clients!projects_client_id_fkey(name)),
       mine:task_assignees!task_assignees_task_id_fkey!inner(user_id)`)
     .not("stage_kind", "is", null)
@@ -438,7 +439,7 @@ export async function listMyStages(userId: string): Promise<MyStage[]> {
     console.error("[data] my stages:", error.code, error.message);
     throw new Error("Failed to load your workflow stages");
   }
-  type Row = { id: string; title: string; status: TaskStatus; stage_kind: StageKind; due_date: string | null; created_at: string; parent_task_id: string | null; project: ItemRow["project"] };
+  type Row = { id: string; title: string; status: TaskStatus; priority: Priority; scheduled_date: string | null; stage_kind: StageKind; due_date: string | null; created_at: string; parent_task_id: string | null; project: ItemRow["project"] };
   const rows = (data ?? []) as unknown as Row[];
   const [parents, refs, pubs] = await Promise.all([
     inChunks<{ id: string; title: string; description: string | null }>(rows.map((r) => r.parent_task_id!).filter(Boolean), (part) => supabase.from("tasks").select("id, title, description").in("id", part), "parent titles"),
@@ -458,6 +459,7 @@ export async function listMyStages(userId: string): Promise<MyStage[]> {
     const p = pubOf.get(r.id);
     return {
       id: r.id, title: r.title, status: r.status, stageKind: r.stage_kind, dueDate: r.due_date, createdAt: r.created_at,
+      priority: r.priority, scheduledDate: r.scheduled_date, projectName: r.project?.name ?? null,
       parentId: r.parent_task_id,
       parentTitle: r.parent_task_id ? titleOf.get(r.parent_task_id) ?? null : null,
       parentBrief: r.parent_task_id ? briefOf.get(r.parent_task_id) ?? null : null,

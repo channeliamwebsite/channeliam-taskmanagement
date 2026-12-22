@@ -13,7 +13,9 @@ import { TaskList } from "@/components/tasks/task-list";
 import { listMeetingLinks, meetingsForPerson } from "@/lib/data/meetings";
 import { listClientOptions } from "@/lib/data/clients";
 import { listProjectOptions } from "@/lib/data/projects";
+import { isNewsDesk, newsDeskInfo } from "@/lib/data/news-desk";
 import { isCarriedForward, listTasks, toTaskRows, type TaskSummary } from "@/lib/data/tasks";
+import { withNewsDesk } from "@/lib/news-desk";
 import { getMyWorkspaces, getWorkspaceMembers, workspaceToday } from "@/lib/data/workspace";
 import { PRIORITY_RANK, addDaysISO, displayName, formatDate, isOverdue } from "@/lib/domain";
 import { isCompletedOn } from "@/lib/scheduling";
@@ -97,7 +99,10 @@ export default async function MyDayPage() {
 
   const overdue = open.filter((t) => isOverdue(t.dueDate, t.status, today)).length;
   const remaining = carried.length + todays.length;
-  const rows = (list: TaskSummary[]) => toTaskRows(list, session, today);
+  // News Desk employees see headline, content type and stage instead of client / project.
+  const newsDesk = await isNewsDesk(session);
+  const deskInfo = newsDesk ? await newsDeskInfo(tasks) : new Map();
+  const rows = (list: TaskSummary[]) => withNewsDesk(toTaskRows(list, session, today), deskInfo);
 
   return (
     <>
@@ -144,13 +149,13 @@ export default async function MyDayPage() {
             <p className="-mt-1 mb-3 text-xs text-muted-foreground">
               Unfinished work from earlier days. Original due dates are unchanged — reschedule with the date field if needed.
             </p>
-            <TaskList tasks={rows(carried)} today={today} />
+            <TaskList tasks={rows(carried)} today={today} newsDesk={newsDesk} />
           </Section>
         ) : null}
 
         <Section title={`Today's tasks (${todays.length})`}>
           {todays.length ? (
-            <TaskList tasks={rows(todays)} today={today} />
+            <TaskList tasks={rows(todays)} today={today} newsDesk={newsDesk} />
           ) : (
             <EmptyState
               icon={Sun}
@@ -163,13 +168,13 @@ export default async function MyDayPage() {
 
         {inProgress.length ? (
           <Section title={`In progress (${inProgress.length})`}>
-            <TaskList tasks={rows(inProgress)} today={today} />
+            <TaskList tasks={rows(inProgress)} today={today} newsDesk={newsDesk} />
           </Section>
         ) : null}
 
         <Section title={`Tomorrow's priorities · ${formatDate(tomorrow)}`}>
           {tomorrows.length ? (
-            <TaskList tasks={rows(tomorrows)} today={today} />
+            <TaskList tasks={rows(tomorrows)} today={today} newsDesk={newsDesk} />
           ) : (
             <EmptyState icon={CalendarClock} title="Nothing scheduled for tomorrow yet" className="py-6" />
           )}
@@ -178,13 +183,13 @@ export default async function MyDayPage() {
         {unscheduled.length ? (
           <Section title={`Not yet scheduled (${unscheduled.length})`}>
             <p className="-mt-1 mb-3 text-xs text-muted-foreground">Pick a day in the Scheduled column to plan these.</p>
-            <TaskList tasks={rows(unscheduled)} today={today} />
+            <TaskList tasks={rows(unscheduled)} today={today} newsDesk={newsDesk} />
           </Section>
         ) : null}
 
         <Section title={`Completed today (${completedToday.length})`}>
           {completedToday.length ? (
-            <TaskList tasks={rows(completedToday)} today={today} />
+            <TaskList tasks={rows(completedToday)} today={today} newsDesk={newsDesk} />
           ) : (
             <EmptyState icon={History} title="Nothing completed yet today" className="py-6" />
           )}

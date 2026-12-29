@@ -124,15 +124,7 @@ export const PROJECT_STATUS_STYLES: Record<ProjectStatus, string> = {
   ARCHIVED: "bg-zinc-100 text-zinc-500 ring-zinc-200",
 };
 
-export const RECURRENCE_TYPES: readonly RecurrenceType[] = ["ONE_TIME", "DAILY", "WEEKDAYS", "WEEKLY", "CUSTOM_WEEKDAYS"];
-
-export const RECURRENCE_TYPE_LABELS: Record<RecurrenceType, string> = {
-  ONE_TIME: "One-time",
-  DAILY: "Daily",
-  WEEKDAYS: "Weekdays (Mon-Fri)",
-  WEEKLY: "Weekly",
-  CUSTOM_WEEKDAYS: "Custom weekdays",
-};
+export const RECURRENCE_TYPES: readonly RecurrenceType[] = ["ONE_TIME", "DAILY", "WEEKDAYS", "WEEKLY", "CUSTOM_WEEKDAYS", "MONTHLY"];
 
 export const RECURRING_SCHEDULE_STATUSES: readonly RecurringScheduleStatus[] = ["ACTIVE", "PAUSED", "STOPPED"];
 

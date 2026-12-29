@@ -227,6 +227,7 @@ export function CalendarView({
           workspaceId={workspaceId}
           selfOnly={selfOnly}
           defaultScheduledDate={createFor}
+          allowRecurring={!selfOnly}
         />
       ) : null}
     </>

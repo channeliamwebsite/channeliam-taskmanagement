@@ -38,6 +38,8 @@ export type RecurringScheduleInput = {
   recurrenceType: RecurrenceType;
   /** ISO day-of-week, 1=Monday..7=Sunday. Required for WEEKLY/CUSTOM_WEEKDAYS only. */
   daysOfWeek?: number[] | null;
+  /** 1-31. Required for MONTHLY only; a month without that date uses its last day. */
+  dayOfMonth?: number | null;
   startDate: string;
   endDate?: string | null;
   /** "HH:MM" or "HH:MM:SS", 24-hour, in the workspace's own timezone. */
@@ -53,6 +55,7 @@ type ValidatedFields = {
   task_type: TaskType;
   recurrence_type: RecurrenceType;
   days_of_week: number[] | null;
+  day_of_month: number | null;
   start_date: string;
   end_date: string | null;
   scheduled_time: string;
@@ -83,6 +86,10 @@ function validateFields(input: RecurringScheduleInput): ActionResult<ValidatedFi
 
   const days = validateDaysOfWeek(input.recurrenceType, input.daysOfWeek);
   if (!days.ok) return days;
+  const dayOfMonth = input.recurrenceType === "MONTHLY" ? Number(input.dayOfMonth) : null;
+  if (dayOfMonth !== null && (!Number.isInteger(dayOfMonth) || dayOfMonth < 1 || dayOfMonth > 31)) {
+    return fail("Choose a date between 1 and 31.");
+  }
 
   const startDate = parseDate(input.startDate);
   const endDate = parseDate(input.endDate);
@@ -100,6 +107,7 @@ function validateFields(input: RecurringScheduleInput): ActionResult<ValidatedFi
     task_type: taskType,
     recurrence_type: input.recurrenceType,
     days_of_week: days.data,
+    day_of_month: dayOfMonth,
     start_date: startDate,
     end_date: endDate,
     scheduled_time: scheduledTime,
@@ -108,10 +116,9 @@ function validateFields(input: RecurringScheduleInput): ActionResult<ValidatedFi
 
 /**
  * Creates a recurring schedule, then immediately generates its first
- * occurrence (059 -- any recurrence type, not just DAILY) instead of waiting
- * for the next cron tick. public.generate_recurring_task_occurrences(), the
- * scheduled job registered in migration 054 (daily at 9 AM IST since 059),
- * keeps turning ACTIVE schedules into independent tasks rows going forward.
+ * occurrence when today is a scheduled day (059, 077) instead of waiting for
+ * the next cron run. The scheduled job registered in migration 054 (07:00 and
+ * 09:00 IST since 077) keeps turning ACTIVE schedules into independent tasks rows going forward.
  * RLS enforces the same "may this caller create a task/project in this
  * workspace" rule createTask already uses -- see 054.
  */
@@ -147,6 +154,7 @@ export async function createRecurringSchedule(input: RecurringScheduleInput): Pr
       task_type: fields.data.task_type,
       recurrence_type: fields.data.recurrence_type,
       days_of_week: fields.data.days_of_week,
+      day_of_month: fields.data.day_of_month,
       start_date: fields.data.start_date,
       end_date: fields.data.end_date,
       scheduled_time: fields.data.scheduled_time,
@@ -158,9 +166,8 @@ export async function createRecurringSchedule(input: RecurringScheduleInput): Pr
     .single();
   if (error || !data) return fail(dbError(error, "Could not create the recurring schedule."));
 
-  // Best-effort: the schedule exists either way, and the daily 9 AM IST
-  // cron (059) will pick it up if this fails for any reason -- same
-  // catch-up guarantee as a missed cron tick.
+  // Best-effort: the schedule exists either way, and the next
+  // cron run (077) picks it up if this fails for any reason.
   const { error: firstOccurrenceError } = await supabase.rpc("generate_first_occurrence", { p_schedule_id: data.id });
   if (firstOccurrenceError) console.error("generate_first_occurrence failed", firstOccurrenceError);
 
@@ -177,6 +184,13 @@ export async function setRecurringScheduleStatus(id: string, status: RecurringSc
   const { data, error } = await actor.supabase.from("recurring_schedules").update({ status }).eq("id", id).select("id");
   if (error) return fail(dbError(error, "Could not update the schedule."));
   if (!data.length) return fail("You don't have permission to do that, or the item no longer exists.");
+
+  // Resumed on a scheduled day: today's task now, not at the next cron run,
+  // which may already be tomorrow's. Idempotent; best-effort as on creation.
+  if (status === "ACTIVE") {
+    const { error: generateError } = await actor.supabase.rpc("generate_first_occurrence", { p_schedule_id: id });
+    if (generateError) console.error("generate_first_occurrence failed", generateError);
+  }
 
   refresh();
   return ok();

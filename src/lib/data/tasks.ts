@@ -9,6 +9,7 @@ import { createClient } from "@/lib/supabase/server";
 import { canAssignTaskAs, canEditOrDeleteOwnTaskAs, canManageTaskAs } from "@/lib/task-permissions";
 import { PAGE_SIZE as PAGE_LIMIT, assigneeFilters, chunk, fetchAllPages, sortTaskRows, taskOrder, type TaskSort } from "@/lib/task-query";
 import { canCompleteDirectly, type StageKind } from "@/lib/workflow";
+import { listMyCollaborationProjectIds } from "./collaborators";
 import { loadError } from "./errors";
 
 export type AssigneeSummary = {
@@ -281,6 +282,33 @@ export async function listAssignedProjectIds(workspaceId: string, userId: string
   }, "Failed to load assigned projects");
 
   return [...new Set(rows.map((r) => r.project_id))];
+}
+
+/**
+ * Tasks assigned to the user in projects shared with them from workspaces they
+ * don't belong to (030). My Tasks and My Day both use it, so work shared from
+ * another department shows on both. RLS returns only those tasks; one query
+ * per workspace. `myWorkspaceIds` are already covered by the caller's own query.
+ */
+export async function listCollaborationTasks(
+  userId: string,
+  myWorkspaceIds: string[],
+  filters: Pick<TaskFilters, "openOnly" | "status" | "completedAfter"> = {},
+): Promise<TaskSummary[]> {
+  const projectIds = await listMyCollaborationProjectIds(userId);
+  if (!projectIds.length) return [];
+  const supabase = await createClient();
+  const { data, error } = await supabase.from("projects").select("id, workspace_id").in("id", projectIds);
+  if (error) throw loadError("Failed to load shared projects", error);
+  const byWorkspace = new Map<string, string[]>();
+  for (const p of data) {
+    if (myWorkspaceIds.includes(p.workspace_id)) continue;
+    byWorkspace.set(p.workspace_id, [...(byWorkspace.get(p.workspace_id) ?? []), p.id]);
+  }
+  const lists = await Promise.all(
+    [...byWorkspace].map(([workspaceId, ids]) => listTasks({ ...filters, workspaceId, projectIds: ids, assigneeId: userId })),
+  );
+  return lists.flat();
 }
 
 /** Rows per page on the task list (/tasks). */

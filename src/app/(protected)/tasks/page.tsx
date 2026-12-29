@@ -7,13 +7,11 @@ import { TaskBoard } from "@/components/tasks/task-board";
 import { TaskFilters } from "@/components/tasks/task-filters";
 import { TaskList } from "@/components/tasks/task-list";
 import { listClientOptions } from "@/lib/data/clients";
-import { listMyCollaborationProjectIds } from "@/lib/data/collaborators";
 import { listProjectOptions } from "@/lib/data/projects";
 import { TaskPager } from "@/components/tasks/task-pager";
 import { isNewsDesk, newsDeskInfo } from "@/lib/data/news-desk";
-import { listTasks, listTasksPage, toTaskRows, type TaskSummary } from "@/lib/data/tasks";
+import { listCollaborationTasks, listTasksPage, toTaskRows } from "@/lib/data/tasks";
 import { withNewsDesk } from "@/lib/news-desk";
-import { createClient } from "@/lib/supabase/server";
 import { departmentWorkspacesOf, getCompanyWideMembers, getMyWorkspaces, getWorkspaceMembers, workspaceToday } from "@/lib/data/workspace";
 import { displayName, isPriority, isTaskStatus } from "@/lib/domain";
 
@@ -69,9 +67,9 @@ export default async function TasksPage({ searchParams }: PageProps<"/tasks">) {
   // me in every workspace I belong to -- all clients in one place (2.0).
   // RLS still scopes every row; other scopes are unchanged.
   const mineEverywhere = scope === "mine" && !(assignee && UUID.test(assignee));
-  const myWorkspaceIds = mineEverywhere ? (await getMyWorkspaces()).map((w) => w.id) : [];
+  const myWorkspaceIds = scope === "mine" ? (await getMyWorkspaces()).map((w) => w.id) : [];
   // Started now so it runs alongside the queries below instead of after them.
-  const externalPromise = scope === "mine" && view !== "board" ? collaborationTasks(userId, workspace.id) : Promise.resolve([]);
+  const externalPromise = scope === "mine" && view !== "board" ? listCollaborationTasks(userId, myWorkspaceIds) : Promise.resolve([]);
 
   const optionsPromise = Promise.all([
     // Project/client filter options, company-wide for Super Admin and
@@ -211,24 +209,4 @@ export default async function TasksPage({ searchParams }: PageProps<"/tasks">) {
       ) : null}
     </>
   );
-}
-
-/**
- * Tasks assigned to the user in projects of other workspaces they were given
- * access to (030). RLS returns only those tasks; one query per workspace.
- */
-async function collaborationTasks(userId: string, activeWorkspaceId: string): Promise<TaskSummary[]> {
-  const projectIds = await listMyCollaborationProjectIds(userId);
-  if (!projectIds.length) return [];
-  const supabase = await createClient();
-  const { data } = await supabase.from("projects").select("id, workspace_id").in("id", projectIds);
-  const byWorkspace = new Map<string, string[]>();
-  for (const p of data ?? []) {
-    if (p.workspace_id === activeWorkspaceId) continue;
-    byWorkspace.set(p.workspace_id, [...(byWorkspace.get(p.workspace_id) ?? []), p.id]);
-  }
-  const lists = await Promise.all(
-    [...byWorkspace].map(([workspaceId, ids]) => listTasks({ workspaceId, projectIds: ids, assigneeId: userId })),
-  );
-  return lists.flat();
 }

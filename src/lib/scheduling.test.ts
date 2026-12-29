@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { isCarriedForward, isInTodaysWorkload, taskFlags } from "./scheduling.ts";
+import { belongsInMyDay, isCarriedForward, isInTodaysWorkload, taskFlags } from "./scheduling.ts";
 
 const today = "2026-10-12";
 
@@ -56,5 +56,29 @@ describe("task flags", () => {
 
   it("has no flags for completed tasks even when past due", () => {
     assert.deepEqual(taskFlags({ scheduledDate: "2026-10-01", dueDate: "2026-10-02", status: "COMPLETED" }, today), []);
+  });
+});
+
+describe("My Day and recurring occurrences", () => {
+  const occurrence = (o: Partial<Parameters<typeof belongsInMyDay>[0]> = {}) => ({
+    scheduledDate: today,
+    dueDate: today,
+    status: "TODO" as const,
+    recurringScheduleId: "s1",
+    ...o,
+  });
+  it("shows an occurrence on its scheduled date, not before", () => {
+    assert.equal(belongsInMyDay(occurrence(), today), true);
+    assert.equal(belongsInMyDay(occurrence(), "2026-10-11"), false);
+  });
+  it("keeps an unfinished occurrence visible after its date", () => {
+    assert.equal(belongsInMyDay(occurrence(), "2026-10-20"), true);
+    assert.equal(belongsInMyDay(occurrence({ status: "COMPLETED" }), "2026-10-20"), false);
+  });
+  it("keeps an overdue occurrence visible even when rescheduled to a later day", () => {
+    assert.equal(belongsInMyDay(occurrence({ scheduledDate: "2026-10-30" }), "2026-10-13"), true);
+  });
+  it("leaves ordinary rescheduled tasks as before", () => {
+    assert.equal(belongsInMyDay(occurrence({ scheduledDate: "2026-10-30", recurringScheduleId: null }), "2026-10-13"), false);
   });
 });

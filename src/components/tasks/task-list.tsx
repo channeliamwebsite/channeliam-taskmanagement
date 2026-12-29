@@ -12,7 +12,7 @@ import { AvatarStack } from "@/components/app/user-avatar";
 import { Button } from "@/components/ui/button";
 import { bulkDeleteTasks, getBulkTaskDeletionImpact } from "@/lib/actions/tasks";
 import { describeImpact } from "@/lib/deletion";
-import { formatDate, formatDateTime, isOverdue, type Priority, type TaskStatus } from "@/lib/domain";
+import { formatDate, isOverdue, type Priority, type TaskStatus } from "@/lib/domain";
 import { cn } from "@/lib/utils";
 import { useRowLink } from "@/components/app/row-link";
 
@@ -245,13 +245,13 @@ export function TaskList({
             )}
             {node.scheduledTime ? <span className="text-xs text-muted-foreground">{node.scheduledTime.slice(0, 5)}</span> : null}
             <span className={cn("text-xs xl:hidden", overdue ? "font-medium text-red-600" : "text-muted-foreground")}>
-              {node.dueAt ? `Due ${formatDateTime(node.dueAt)}` : node.dueDate ? `Due ${formatDate(node.dueDate)}` : ""}
+              {node.dueDate ? `Due ${formatDate(node.dueDate)}` : ""}
             </span>
           </div>
 
           {/* Due */}
           <div className={cn("hidden text-xs xl:block", overdue ? "font-medium text-red-600" : "text-muted-foreground")}>
-            {node.dueAt ? formatDateTime(node.dueAt) : node.dueDate ? formatDate(node.dueDate) : "—"}
+            {node.dueDate ? formatDate(node.dueDate) : "—"}
           </div>
         </div>
         {node.children.length && !isCollapsed ? (

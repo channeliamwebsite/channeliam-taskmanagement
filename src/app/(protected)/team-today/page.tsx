@@ -71,7 +71,7 @@ export default async function TeamTodayPage() {
         description={`${formatDate(data.today)} · ${isCompanyWideReader ? "everyone, across all departments" : `your team in ${workspace.name}`}`}
         actions={
           session.permissions.createTasks ? (
-            <NewTaskButton projects={projects} clients={clientOptions} members={memberOptions} workspaceId={workspace.id} label="Assign task" />
+            <NewTaskButton projects={projects} clients={clientOptions} members={memberOptions} workspaceId={workspace.id} label="Assign task" allowRecurring={session.permissions.assignTasks} />
           ) : null
         }
       />

@@ -1805,6 +1805,7 @@ export type Database = {
           assignee_ids: string[]
           created_at: string
           created_by: string
+          day_of_month: number | null
           days_of_week: number[] | null
           description: string | null
           end_date: string | null
@@ -1826,6 +1827,7 @@ export type Database = {
           assignee_ids: string[]
           created_at?: string
           created_by: string
+          day_of_month?: number | null
           days_of_week?: number[] | null
           description?: string | null
           end_date?: string | null
@@ -1846,6 +1848,7 @@ export type Database = {
           assignee_ids?: string[]
           created_at?: string
           created_by?: string
+          day_of_month?: number | null
           days_of_week?: number[] | null
           description?: string | null
           end_date?: string | null
@@ -2802,6 +2805,7 @@ export type Database = {
         | "WEEKDAYS"
         | "WEEKLY"
         | "CUSTOM_WEEKDAYS"
+        | "MONTHLY"
       recurring_schedule_status: "ACTIVE" | "PAUSED" | "STOPPED"
       task_status:
         | "TODO"
@@ -3027,6 +3031,7 @@ export const Constants = {
         "WEEKDAYS",
         "WEEKLY",
         "CUSTOM_WEEKDAYS",
+        "MONTHLY",
       ],
       recurring_schedule_status: ["ACTIVE", "PAUSED", "STOPPED"],
       task_status: [

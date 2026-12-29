@@ -12,6 +12,9 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 select * from no_plan();
+-- "Today" is the workspace's own date since 077: make current_date below agree
+-- with the Dubai fixture workspace at any hour.
+set local timezone to 'Asia/Dubai';
 
 -- ---------------------------------------------------------------------------
 -- Fixtures. All dates are relative to current_date so the suite passes on
@@ -23,11 +26,18 @@ select * from no_plan();
 create temporary table rto_anchor as
   select (current_date + ((8 - extract(isodow from current_date)::int) % 7))::date as mon;
 
-insert into auth.users (id, email, raw_user_meta_data) values
-  ('ec300000-0000-4000-8000-000000000001', 'rto-admin@rto.test', '{"full_name":"RTO Admin"}'),
-  ('ec300000-0000-4000-8000-000000000002', 'rto-outsider@rto.test', '{"full_name":"RTO Outsider"}'),
-  ('ec300000-0000-4000-8000-000000000003', 'rto-individual@rto.test', '{"full_name":"RTO Individual"}'),
-  ('ec300000-0000-4000-8000-000000000004', 'rto-assignee@rto.test', '{"full_name":"RTO Assignee"}');
+-- Employee codes from outside the real sequence (sequences do not roll back);
+-- one statement per person, so each lookup sees the previous row.
+create function pg_temp.rehearsal_code() returns text language sql volatile as $$
+  select 'IM' || lpad(n::text, 3, '0') from generate_series(999, 100, -1) n
+  where not exists (select 1 from public.hr_employee_profiles p where p.employee_code = 'IM' || lpad(n::text, 3, '0'))
+  limit 1
+$$;
+alter table public.hr_employee_profiles alter column employee_code set default pg_temp.rehearsal_code();
+insert into auth.users (id, email, raw_user_meta_data) values ('ec300000-0000-4000-8000-000000000001', 'rto-admin@rto.test', '{"full_name":"RTO Admin"}');
+insert into auth.users (id, email, raw_user_meta_data) values ('ec300000-0000-4000-8000-000000000002', 'rto-outsider@rto.test', '{"full_name":"RTO Outsider"}');
+insert into auth.users (id, email, raw_user_meta_data) values ('ec300000-0000-4000-8000-000000000003', 'rto-individual@rto.test', '{"full_name":"RTO Individual"}');
+insert into auth.users (id, email, raw_user_meta_data) values ('ec300000-0000-4000-8000-000000000004', 'rto-assignee@rto.test', '{"full_name":"RTO Assignee"}');
 
 update public.profiles set role = 'ADMIN' where id = 'ec300000-0000-4000-8000-000000000001';
 -- rto-outsider stays ADMIN but never joins the workspace below.
@@ -764,10 +774,8 @@ select is(
 
 -- 12f. Weekly schedules get the same immediate-first-occurrence benefit,
 -- and remain otherwise unaffected: chosen for today's own weekday so the
--- test is deterministic on any run date. The default 7-day horizon from
--- current_date spans 8 days, so a weekly cadence matches it twice (today
--- and today+7) -- that is 058/WEEKLY's existing, unchanged horizon
--- behavior, not something 059 introduces.
+-- test is deterministic on any run date. Since 077 the default horizon is 0:
+-- only today's occurrence, next week's is created on its own day.
 insert into public.recurring_schedules
   (id, workspace_id, project_id, title, recurrence_type, days_of_week, start_date, end_date, scheduled_time, assignee_ids, created_by)
 values
@@ -779,8 +787,8 @@ set local role authenticated;
 set local request.jwt.claims to '{"sub":"ec300000-0000-4000-8000-000000000001","role":"authenticated"}';
 select is(
   (select public.generate_first_occurrence('ec330000-0000-4000-8000-000000000081'::uuid)),
-  2,
-  '059: generate_first_occurrence also generates a WEEKLY schedule''s occurrences immediately (today + today+7, its normal horizon)'
+  1,
+  '077: generate_first_occurrence creates only today''s WEEKLY occurrence (default horizon 0), not next week''s'
 );
 reset role;
 set local request.jwt.claims to '';

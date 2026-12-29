@@ -213,6 +213,7 @@ export default async function ClientPage({ params }: PageProps<"/clients/[client
                                 selfOnly={selfOnly}
                                 label="Add task"
                                 size="sm"
+                                allowRecurring={session.permissions.assignTasks}
                               />
                             ) : null}
                             <Link href={`/projects/${p.id}`} className="text-xs text-muted-foreground hover:text-foreground hover:underline">

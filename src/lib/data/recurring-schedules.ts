@@ -17,6 +17,7 @@ export type RecurringSchedule = {
   taskType: TaskType;
   recurrenceType: RecurrenceType;
   daysOfWeek: number[] | null;
+  dayOfMonth: number | null;
   startDate: string;
   endDate: string | null;
   scheduledTime: string;
@@ -30,7 +31,7 @@ export type RecurringSchedule = {
 
 const SELECT = `
   id, workspace_id, project_id, title, description, priority, task_type, recurrence_type,
-  days_of_week, start_date, end_date, scheduled_time, assignee_ids, primary_assignee_id,
+  days_of_week, day_of_month, start_date, end_date, scheduled_time, assignee_ids, primary_assignee_id,
   status, created_by, created_at, updated_at
 `;
 
@@ -44,6 +45,7 @@ type Row = {
   task_type: TaskType;
   recurrence_type: RecurrenceType;
   days_of_week: number[] | null;
+  day_of_month: number | null;
   start_date: string;
   end_date: string | null;
   scheduled_time: string;
@@ -66,6 +68,7 @@ function toSchedule(r: Row): RecurringSchedule {
     taskType: r.task_type,
     recurrenceType: r.recurrence_type,
     daysOfWeek: r.days_of_week,
+    dayOfMonth: r.day_of_month,
     startDate: r.start_date,
     endDate: r.end_date,
     scheduledTime: r.scheduled_time,

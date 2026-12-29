@@ -14,11 +14,11 @@ import { listMeetingLinks, meetingsForPerson } from "@/lib/data/meetings";
 import { listClientOptions } from "@/lib/data/clients";
 import { listProjectOptions } from "@/lib/data/projects";
 import { isNewsDesk, newsDeskInfo } from "@/lib/data/news-desk";
-import { isCarriedForward, listTasks, toTaskRows, type TaskSummary } from "@/lib/data/tasks";
+import { isCarriedForward, listCollaborationTasks, listTasks, toTaskRows, type TaskSummary } from "@/lib/data/tasks";
 import { withNewsDesk } from "@/lib/news-desk";
 import { getMyWorkspaces, getWorkspaceMembers, workspaceToday } from "@/lib/data/workspace";
 import { PRIORITY_RANK, addDaysISO, displayName, formatDate, isOverdue } from "@/lib/domain";
-import { isCompletedOn } from "@/lib/scheduling";
+import { belongsInMyDay, isCompletedOn } from "@/lib/scheduling";
 import { uniqueById } from "@/lib/task-query";
 
 import { NoWorkspace, getPageContext } from "../_components/context";
@@ -64,7 +64,10 @@ export default async function MyDayPage() {
     Promise.all([
       listTasks({ workspaceId: workspace.id, workspaceIds: myWorkspaceIds, assigneeId: session.user.id, openOnly: true }),
       listTasks({ workspaceId: workspace.id, workspaceIds: myWorkspaceIds, assigneeId: session.user.id, status: "COMPLETED", completedAfter: recentCompletedAfter }),
-    ]).then(([open, completed]) => uniqueById([...open, ...completed])),
+      // Projects shared with me from other departments, as on My Tasks.
+      listCollaborationTasks(session.user.id, myWorkspaceIds, { openOnly: true }),
+      listCollaborationTasks(session.user.id, myWorkspaceIds, { status: "COMPLETED", completedAfter: recentCompletedAfter }),
+    ]).then((lists) => uniqueById(lists.flat())),
     listMeetingLinks(workspace.id, { activeOnly: true }),
     canAssign ? listProjectOptions(workspace.id) : Promise.resolve([]),
     canAssign ? getWorkspaceMembers(workspace.id) : Promise.resolve([]),
@@ -87,9 +90,7 @@ export default async function MyDayPage() {
   // Derived carry-forward: unfinished work scheduled before today. Nothing is
   // rewritten, so the original scheduled date, due date and priority stay intact.
   const carried = take(open.filter((t) => isCarriedForward(t, today)));
-  const todays = take(
-    open.filter((t) => !placed.has(t.id) && (t.scheduledDate === today || (!t.scheduledDate && t.dueDate === today))),
-  );
+  const todays = take(open.filter((t) => !placed.has(t.id) && belongsInMyDay(t, today)));
   const inProgress = take(open.filter((t) => !placed.has(t.id) && t.status === "IN_PROGRESS"));
   const tomorrows = take(open.filter((t) => !placed.has(t.id) && t.scheduledDate === tomorrow));
   const unscheduled = take(open.filter((t) => !placed.has(t.id) && !t.scheduledDate));

@@ -7,7 +7,8 @@ import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { setRecurringScheduleStatus } from "@/lib/actions/recurring-schedules";
-import { RECURRENCE_TYPE_LABELS, formatDate, type RecurringScheduleStatus } from "@/lib/domain";
+import { formatDate, type RecurringScheduleStatus } from "@/lib/domain";
+import { describeRecurrence } from "@/lib/recurrence";
 import type { RecurringSchedule } from "@/lib/data/recurring-schedules";
 
 const STATUS_TONE: Record<RecurringScheduleStatus, "success" | "warning" | "default"> = {
@@ -45,7 +46,7 @@ export function RecurringSchedulesList({ schedules, canManage }: { schedules: Re
           <div className="min-w-0 flex-1">
             <p className="truncate font-medium">{s.title}</p>
             <p className="truncate text-xs text-muted-foreground">
-              {RECURRENCE_TYPE_LABELS[s.recurrenceType]} · {s.scheduledTime.slice(0, 5)} · from {formatDate(s.startDate)}
+              {describeRecurrence(s)} · {s.scheduledTime.slice(0, 5)} · from {formatDate(s.startDate)}
               {s.endDate ? ` to ${formatDate(s.endDate)}` : ""}
             </p>
           </div>

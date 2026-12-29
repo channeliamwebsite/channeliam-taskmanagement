@@ -37,3 +37,12 @@ export function isInTodaysWorkload(t: Schedulable & { dueDate: string | null }, 
   if (t.status === "COMPLETED" || t.status === "CANCELLED") return false;
   return isCarriedForward(t, today) || t.scheduledDate === today || (!t.scheduledDate && t.dueDate === today);
 }
+
+/**
+ * My Day: today's workload, plus any overdue occurrence of a recurring task
+ * even when it was rescheduled to a later day, so a missed one never drops out
+ * of sight.
+ */
+export function belongsInMyDay(t: Schedulable & { dueDate: string | null; recurringScheduleId: string | null }, today: string) {
+  return isInTodaysWorkload(t, today) || (t.recurringScheduleId !== null && isOverdue(t.dueDate, t.status, today));
+}

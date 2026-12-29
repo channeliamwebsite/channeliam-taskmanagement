@@ -136,7 +136,10 @@ try {
       (select string_agg(tgname, ',') from pg_trigger where tgname in ($NewTriggers)),
       (select 'recurring_schedules.day_of_month' from information_schema.columns where table_schema = 'public' and table_name = 'recurring_schedules' and column_name = 'day_of_month'))"
   if ($exists) { Stop-Run "077 objects already exist: $exists" 2 }
-  Log ("Cron before: " + (Q "select schedule || ' active=' || active from cron.job where jobname = 'generate-recurring-task-occurrences'"))
+  # The rehearsal of 2026-12-29 found no generation job in production; 077 creates it only if pg_cron is installed.
+  if ((Q "select count(*) from pg_extension where extname = 'pg_cron'") -ne "1") { Stop-Run "pg_cron is not installed, so 077 could not schedule the job." 2 }
+  Log ("Generation job before: " + (Q "select coalesce((select schedule || ' active=' || active from cron.job where jobname = 'generate-recurring-task-occurrences'), 'ABSENT (077 creates it)')"))
+  Log ("All scheduled jobs before: " + (Q "select coalesce(string_agg(coalesce(jobname, '(unnamed)') || ' [' || schedule || '] active=' || active, '; ' order by jobname), '(none)') from cron.job"))
 
   $fk = & psql -X -q -At -v ON_ERROR_STOP=1 -f (Join-Path $root "scripts\release\check-foreign-keys.sql") 2>&1 | Where-Object { "$_" -like "FKSUM|*" }
   Log "Foreign keys: $fk"

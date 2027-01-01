@@ -12,9 +12,8 @@ import { ScheduleInput } from "@/components/tasks/schedule-input";
 import { TaskList } from "@/components/tasks/task-list";
 import { TaskStatusSelect } from "@/components/tasks/task-status-select";
 import { AttachmentGrid, SubmissionTimeline } from "@/components/workflow/verification-attachments";
-import { SubmitForVerificationButton, SubmitWritingButton } from "@/components/workflow/verification-submit";
+import { StageOwnerActions } from "@/components/workflow/workflow-actions";
 import { loadWorkflowAttachments } from "@/lib/data/verification";
-import { retentionHours } from "@/lib/verification-attachments";
 import { getParentCandidates, getTask, getTaskAncestors, getTaskComments, toTaskRows, assignedAtOf, priorityTargetInfo } from "@/lib/data/tasks";
 import { getWorkspaceMembers } from "@/lib/data/workspace";
 import { hasDerivedProgress, taskProgress } from "@/lib/progress";
@@ -50,7 +49,9 @@ export default async function TaskPage({ params }: PageProps<"/tasks/[taskId]">)
   const files = task.stageKind
     ? await loadWorkflowAttachments(task.parentTaskId, [{ id: task.id, title: task.title, ownerName: null, ownerId: task.assignees[0]?.userId ?? null, kind: task.stageKind, status: task.status }])
     : null;
-  const lastWriting = files?.stages[0]?.entries.find((e) => e.type === "SUBMITTED" && e.writing);
+  const lastWriting = files?.stages[0]?.entries.find((e) => (e.type === "SUBMITTED" || e.type === "REVISED") && e.writing);
+  // A submitted step stays editable until its item is finished.
+  const parentOpen = parent ? parent.status !== "COMPLETED" && parent.status !== "CANCELLED" : false;
   const revision = Boolean(files?.stages[0]?.entries.some((e) => e.type === "CHANGES"));
 
   const memberOptions = members.map((m) => ({
@@ -164,7 +165,7 @@ export default async function TaskPage({ params }: PageProps<"/tasks/[taskId]">)
             <>
               {task.parentTaskId ? (
                 <Link href={`/workflow/${task.parentTaskId}`} className="rounded-lg border border-primary/30 bg-primary/5 px-4 py-3 text-sm font-medium text-primary hover:bg-primary/10">
-                  Open the shared workflow workspace → final writing, creative and posting for the whole item
+                  Open the whole item: text, images and publishing →
                 </Link>
               ) : null}
               {files.brief ? (
@@ -180,14 +181,21 @@ export default async function TaskPage({ params }: PageProps<"/tasks/[taskId]">)
                 <AttachmentGrid items={files.references} empty="No reference materials for this item." />
               </Section>
               <Section
-                title="Submissions and revision history"
+                title="Submissions"
                 action={
-                  task.status === "IN_PROGRESS" && canUpdateStatus && session.profile.role !== "SUPER_ADMIN" && task.assignees.some((a) => a.userId === session.user.id) ? (
-                    task.stageKind === "WRITING" ? (
-                      <SubmitWritingButton stageId={task.id} revision={revision} initial={lastWriting?.type === "SUBMITTED" ? lastWriting.writing : null} />
-                    ) : (
-                      <SubmitForVerificationButton stageId={task.id} retentionHours={retentionHours()} revision={revision} allowVideo={task.stageKind === "CREATIVE"} handOff={task.stageKind === "CREATIVE"} />
-                    )
+                  // Publishing steps are completed with "Mark published" on the item.
+                  task.stageKind !== "PUBLISHING" && session.profile.role !== "SUPER_ADMIN" && task.assignees.some((a) => a.userId === session.user.id) ? (
+                    <StageOwnerActions
+                      stageId={task.id}
+                      status={task.status}
+                      revision={revision}
+                      kind={task.stageKind}
+                      lastWriting={lastWriting && lastWriting.type !== "SHARED" && lastWriting.type !== "CHANGES" && lastWriting.type !== "APPROVED" ? lastWriting.writing : null}
+                      files={(files.stages[0]?.approved?.attachments ?? [])
+                        .filter((a) => a.uploadedById === session.user.id)
+                        .map((a) => ({ id: a.id, name: a.name, kind: a.kind, url: a.kind === "LINK" ? null : a.url }))}
+                      editable={parentOpen}
+                    />
                   ) : null
                 }
               >
@@ -247,16 +255,18 @@ export default async function TaskPage({ params }: PageProps<"/tasks/[taskId]">)
                 <dt className="text-muted-foreground">Assigned</dt>
                 <dd>{formatDateTime(assignedAtOf(task))}</dd>
               </div>
-              <div className="flex justify-between gap-2">
-                <dt className="text-muted-foreground">Priority target</dt>
-                <dd
-                  className={targetInfo.missed ? "font-medium text-red-600" : undefined}
-                  title={`${PRIORITY_LABELS[task.priority]}: within ${formatTargetHours(task.priority)} of creation`}
-                >
-                  {formatDateTime(targetInfo.target?.toISOString())}
-                  {targetInfo.missed ? " (missed)" : ""}
-                </dd>
-              </div>
+              {task.priority && targetInfo.target ? (
+                <div className="flex justify-between gap-2">
+                  <dt className="text-muted-foreground">Priority target</dt>
+                  <dd
+                    className={targetInfo.missed ? "font-medium text-red-600" : undefined}
+                    title={`${PRIORITY_LABELS[task.priority]}: within ${formatTargetHours(task.priority)}, counted from ${formatDateTime(targetInfo.start.toISOString())}`}
+                  >
+                    {formatDateTime(targetInfo.target.toISOString())}
+                    {targetInfo.missed ? " (missed)" : targetInfo.notStarted ? " (not started)" : ""}
+                  </dd>
+                </div>
+              ) : null}
               <div className="flex justify-between gap-2">
                 <dt className="text-muted-foreground">Created by</dt>
                 <dd className="truncate">{task.creatorName ?? "—"}</dd>

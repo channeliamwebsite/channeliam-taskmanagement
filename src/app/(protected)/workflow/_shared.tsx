@@ -7,8 +7,9 @@ import { listProjects } from "@/lib/data/projects";
 import { listDepartments, type WorkItem } from "@/lib/data/workflow";
 import { departmentWorkspacesOf, getMyWorkspaces } from "@/lib/data/workspace";
 import { listWorkflowAssignableEmployees } from "@/lib/data/workflow";
+import { formatDateTime } from "@/lib/domain";
 import { cn } from "@/lib/utils";
-import { DESTINATION_LABELS, PIPELINE_LABELS, STAGE_LABELS, type PipelineStage } from "@/lib/workflow";
+import { DESTINATION_LABELS, PIPELINE_LABELS, STAGE_LABELS, publicationState, type PipelineStage } from "@/lib/workflow";
 
 export const canCoordinate = (session: Session) => session.profile.role === "ADMIN" || session.profile.role === "OPERATIONAL_MANAGER";
 
@@ -51,10 +52,9 @@ export function PipelineBadge({ stage }: { stage: PipelineStage }) {
 const STATUS_WORD: Record<string, string> = { TODO: "assigned", IN_PROGRESS: "in progress", IN_REVIEW: "submitted", BLOCKED: "blocked", COMPLETED: "handed off", CANCELLED: "cancelled" };
 
 export function pubState(p: WorkItem["publications"][number]) {
-  if (p.publishedAt) return { label: "Published", tone: "success" as const };
-  if (!p.taskId) return { label: p.scheduledAt ? "Planned" : "Waiting for creative", tone: "neutral" as const };
-  if (p.scheduledAt && Date.parse(p.scheduledAt) < Date.now()) return { label: "Overdue", tone: "danger" as const };
-  return { label: p.scheduledAt ? "Scheduled" : "Pending", tone: "violet" as const };
+  const state = publicationState(p);
+  const tone = state.late ? ("danger" as const) : state.label === "Published" ? ("success" as const) : state.label === "In progress" ? ("info" as const) : ("neutral" as const);
+  return { ...state, tone, text: state.late ? `${state.label} · late` : state.label };
 }
 
 /** Compact row used on every department list. */
@@ -67,7 +67,7 @@ export function WorkItemRow({ item, references = 0, submissions = 0 }: { item: W
         <span className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
           {item.clientName ? <span className="font-medium text-foreground/80">{item.clientName}</span> : <span>Internal</span>}
           <span>· {item.projectName}</span>
-          <span>· received {new Date(item.createdAt).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}</span>
+          <span>· received {formatDateTime(item.createdAt)}</span>
           {item.priority === "URGENT" || item.priority === "HIGH" ? <Badge variant={item.priority === "URGENT" ? "danger" : "warning"}>{item.priority === "URGENT" ? "Urgent" : "High"}</Badge> : null}
         </span>
         <span className="flex flex-wrap items-center justify-between gap-2">
@@ -84,13 +84,13 @@ export function WorkItemRow({ item, references = 0, submissions = 0 }: { item: W
         <span className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
           {item.stages.filter((s) => s.stageKind !== "PUBLISHING").map((s) => (
             <span key={s.id} className={cn(s.changesRequested && "text-warning-foreground")}>
-              {STAGE_LABELS[s.stageKind]} · {s.title}: <span className="text-foreground/80">{s.changesRequested ? "changes requested" : STATUS_WORD[s.status]}</span>
+              {STAGE_LABELS[s.stageKind]} · {s.title}: <span className="text-foreground/80">{s.changesRequested ? "sent back" : STATUS_WORD[s.status]}</span>
               {s.ownerName ? ` · ${s.ownerName}` : ""}
             </span>
           ))}
           {item.publications.length ? (
             <span>
-              Posting {published}/{required.length} published
+              Publishing {published}/{required.length}
               {" · "}
               {item.publications.map((p) => `${DESTINATION_LABELS[p.destination]}: ${pubState(p).label.toLowerCase()}`).join(", ")}
             </span>

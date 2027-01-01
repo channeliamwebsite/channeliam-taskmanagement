@@ -23,7 +23,9 @@ export function StatusBadge({ status, className }: { status: TaskStatus; classNa
   );
 }
 
-export function PriorityBadge({ priority, className }: { priority: Priority; className?: string }) {
+/** Priority is optional: a task without one shows no badge. */
+export function PriorityBadge({ priority, className }: { priority: Priority | null; className?: string }) {
+  if (!priority) return null;
   return <span className={cn(base, PRIORITY_STYLES[priority], className)}>{PRIORITY_LABELS[priority]}</span>;
 }
 

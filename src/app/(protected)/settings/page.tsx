@@ -5,7 +5,7 @@ import { SignOutButton } from "@/components/auth/sign-out-button";
 import { CreateWorkspaceForm } from "@/components/settings/create-workspace-form";
 import { ProfileForm } from "@/components/settings/profile-form";
 import { PushNotifications } from "@/components/settings/push-notifications";
-import { TimezoneForm } from "@/components/settings/timezone-form";
+import { CompanyTimezone } from "@/components/settings/timezone-form";
 import { ROLE_LABELS } from "@/lib/auth/roles";
 import { MeetingLinksManager } from "@/components/settings/meeting-links-manager";
 import { ScheduledJobs } from "@/components/settings/scheduled-jobs";
@@ -82,12 +82,7 @@ export default async function SettingsPage() {
           {workspace ? (
             <div className="mt-4 border-t pt-4">
               <p className="mb-2 text-sm font-medium">{workspace.name} settings</p>
-              {profile.role === "SUPER_ADMIN" ? (
-                <TimezoneForm workspaceId={workspace.id} timezone={workspace.timezone} />
-              ) : (
-                <p className="text-sm text-muted-foreground">Timezone: {workspace.timezone}</p>
-              )}
-              <p className="mt-1.5 text-xs text-muted-foreground">Used for “today”, My Day and carry-forward.</p>
+              <CompanyTimezone workspaceId={workspace.id} timezone={workspace.timezone} canFix={profile.role === "SUPER_ADMIN"} />
             </div>
           ) : null}
           {profile.role === "SUPER_ADMIN" ? (

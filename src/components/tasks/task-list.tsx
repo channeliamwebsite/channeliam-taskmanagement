@@ -12,7 +12,7 @@ import { AvatarStack } from "@/components/app/user-avatar";
 import { Button } from "@/components/ui/button";
 import { bulkDeleteTasks, getBulkTaskDeletionImpact } from "@/lib/actions/tasks";
 import { describeImpact } from "@/lib/deletion";
-import { formatDate, isOverdue, type Priority, type TaskStatus } from "@/lib/domain";
+import { formatClockTime, formatDate, isOverdue, type Priority, type TaskStatus } from "@/lib/domain";
 import { cn } from "@/lib/utils";
 import { useRowLink } from "@/components/app/row-link";
 
@@ -23,7 +23,7 @@ export type TaskRow = {
   id: string;
   title: string;
   status: TaskStatus;
-  priority: Priority;
+  priority: Priority | null;
   scheduledDate?: string | null;
   dueDate: string | null;
   /** Recurring occurrences only (migration 054): time-of-day paired with scheduledDate, and the hour-precision instant dueDate was derived from. Undefined for a manually-created task. */
@@ -225,7 +225,7 @@ export function TaskList({
 
           {/* Priority */}
           <div className="hidden xl:block">
-            <PriorityBadge priority={node.priority} />
+            {node.priority ? <PriorityBadge priority={node.priority} /> : <span className="text-xs text-muted-foreground">—</span>}
           </div>
 
           {/* Status */}
@@ -235,15 +235,17 @@ export function TaskList({
 
           {/* Scheduled */}
           <div className="col-span-2 flex flex-wrap items-center gap-2 pl-6 xl:col-span-1 xl:pl-0">
-            <span className="xl:hidden">
-              <PriorityBadge priority={node.priority} />
-            </span>
+            {node.priority ? (
+              <span className="xl:hidden">
+                <PriorityBadge priority={node.priority} />
+              </span>
+            ) : null}
             {node.canUpdateStatus && node.status !== "COMPLETED" && node.status !== "CANCELLED" ? (
               <ScheduleInput taskId={node.id} value={node.scheduledDate ?? null} />
             ) : (
               <span className="text-xs text-muted-foreground">{node.scheduledDate ? formatDate(node.scheduledDate) : "—"}</span>
             )}
-            {node.scheduledTime ? <span className="text-xs text-muted-foreground">{node.scheduledTime.slice(0, 5)}</span> : null}
+            {node.scheduledTime ? <span className="text-xs text-muted-foreground">{formatClockTime(node.scheduledTime)}</span> : null}
             <span className={cn("text-xs xl:hidden", overdue ? "font-medium text-red-600" : "text-muted-foreground")}>
               {node.dueDate ? `Due ${formatDate(node.dueDate)}` : ""}
             </span>

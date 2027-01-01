@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { describe, it, test } from "node:test";
 
-import { DESTINATIONS, DESTINATION_LABELS, canCompleteDirectly, changesRequested, formatDuration, isDestination, itemPhases, pipelineStage, stageMetrics, sumMetrics } from "./workflow.ts";
+import { DESTINATIONS, DESTINATION_LABELS, canCompleteDirectly, changesRequested, formatDuration, isDestination, itemPhases, pipelineStage, stageMetrics, sumMetrics, publicationState } from "./workflow.ts";
 
 const t = (min: number) => new Date(Date.UTC(2026, 11, 1, 9, 0) + min * 60_000).toISOString();
 
@@ -153,4 +153,19 @@ test("publishing destinations: YouTube, LinkedIn and X added, existing ones kept
   for (const d of ["WEBSITE", "INSTAGRAM", "FACEBOOK", "YOUTUBE", "LINKEDIN", "TWITTER"]) assert.ok(isDestination(d), d);
   assert.ok(!isDestination("TIKTOK"));
   assert.ok(!isDestination("youtube"));
+});
+
+describe("publicationState (pending, in progress, published)", () => {
+  const p = { publishedAt: null, taskId: "t", taskStatus: "TODO" as const, scheduledAt: null };
+  const now = Date.parse("2027-01-04T10:00:00Z");
+  it("says plainly where a platform stands", () => {
+    assert.equal(publicationState(p, now).label, "Pending");
+    assert.equal(publicationState({ ...p, taskStatus: "IN_PROGRESS" }, now).label, "In progress");
+    assert.equal(publicationState({ ...p, publishedAt: "2027-01-04T09:00:00Z", taskStatus: "COMPLETED" }, now).label, "Published");
+  });
+  it("explains a pending platform and never calls a published one late", () => {
+    assert.equal(publicationState({ ...p, taskId: null, taskStatus: null }, now).note, "content not ready yet");
+    assert.equal(publicationState({ ...p, scheduledAt: "2027-01-04T09:00:00Z" }, now).late, true);
+    assert.equal(publicationState({ ...p, scheduledAt: "2027-01-04T09:00:00Z", publishedAt: "2027-01-04T09:30:00Z" }, now).late, false);
+  });
 });

@@ -12,7 +12,6 @@ import { ProjectDeliverables } from "@/components/projects/project-deliverables"
 import { NewTaskButton } from "@/components/tasks/new-task-button";
 import { ProjectAccess } from "@/components/projects/project-access";
 import { listActiveEmployees, listProjectCollaborators } from "@/lib/data/collaborators";
-import { TaskBoard } from "@/components/tasks/task-board";
 import { TaskFilters } from "@/components/tasks/task-filters";
 import { TaskList } from "@/components/tasks/task-list";
 import { listClients } from "@/lib/data/clients";
@@ -42,7 +41,6 @@ export default async function ProjectPage({ params, searchParams }: PageProps<"/
   const get = (k: string) => (typeof sp[k] === "string" ? (sp[k] as string) : undefined);
   const assignee = get("assignee");
   const status = get("status");
-  const view = get("view") === "board" ? "board" : "list";
 
   // Only the Operational Manager grants project access to people from other
   // workspaces (065); the Super Admin sees the list read-only.
@@ -53,7 +51,7 @@ export default async function ProjectPage({ params, searchParams }: PageProps<"/
       projectId: project.id,
       assigneeId: assignee && UUID.test(assignee) ? assignee : undefined,
       status: isTaskStatus(status) ? status : undefined,
-      priority: isPriority(get("priority")) ? (get("priority") as Priority) : undefined,
+      priority: isPriority(get("priority")) || get("priority") === "none" ? (get("priority") as Priority | "none") : undefined,
       search: get("q"),
       startFrom: isoDate(get("startFrom")),
       startTo: isoDate(get("startTo")),
@@ -204,8 +202,6 @@ export default async function ProjectPage({ params, searchParams }: PageProps<"/
               title={filtersActive ? "No tasks match these filters" : "No tasks here yet"}
               description={session.permissions.assignTasks ? "Add the first task for this project." : "Tasks you can access will appear here."}
             />
-          ) : view === "board" ? (
-            <TaskBoard tasks={rows} today={today} />
           ) : (
             <TaskList tasks={rows} showProject={false} today={today} />
           )}

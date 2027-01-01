@@ -1,4 +1,4 @@
-import { AlertTriangle, CalendarClock, CheckCircle2, History, ListTodo, Sun } from "lucide-react";
+import { AlertTriangle, CalendarClock, CheckCircle2, ListTodo, Sun } from "lucide-react";
 import type { Metadata } from "next";
 import { Suspense } from "react";
 import { redirect } from "next/navigation";
@@ -17,7 +17,7 @@ import { isNewsDesk, newsDeskInfo } from "@/lib/data/news-desk";
 import { isCarriedForward, listCollaborationTasks, listTasks, toTaskRows, type TaskSummary } from "@/lib/data/tasks";
 import { withNewsDesk } from "@/lib/news-desk";
 import { getMyWorkspaces, getWorkspaceMembers, workspaceToday } from "@/lib/data/workspace";
-import { PRIORITY_RANK, addDaysISO, displayName, formatDate, isOverdue } from "@/lib/domain";
+import { addDaysISO, displayName, formatDate, isOverdue, priorityRank } from "@/lib/domain";
 import { belongsInMyDay, isCompletedOn } from "@/lib/scheduling";
 import { uniqueById } from "@/lib/task-query";
 
@@ -29,7 +29,7 @@ const isOpen = (t: TaskSummary) => t.status !== "COMPLETED" && t.status !== "CAN
 
 function byPriorityThenDue(a: TaskSummary, b: TaskSummary) {
   return (
-    PRIORITY_RANK[a.priority] - PRIORITY_RANK[b.priority] ||
+    priorityRank(a.priority) - priorityRank(b.priority) ||
     (a.dueDate ?? "9999").localeCompare(b.dueDate ?? "9999") ||
     a.title.localeCompare(b.title)
   );
@@ -109,7 +109,7 @@ export default async function MyDayPage() {
     <>
       <PageHeader
         title="My Day"
-        description={`${new Date(`${today}T12:00:00Z`).toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric", timeZone: "UTC" })} · ${workspace.timezone}`}
+        description={`${new Date(`${today}T12:00:00Z`).toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric", timeZone: "UTC" })}`}
         actions={
           <NewTaskButton
             projects={projects}
@@ -173,7 +173,7 @@ export default async function MyDayPage() {
           </Section>
         ) : null}
 
-        <Section title={`Tomorrow's priorities · ${formatDate(tomorrow)}`}>
+        <Section title={`Tomorrow · ${formatDate(tomorrow)}`}>
           {tomorrows.length ? (
             <TaskList tasks={rows(tomorrows)} today={today} newsDesk={newsDesk} />
           ) : (
@@ -188,13 +188,15 @@ export default async function MyDayPage() {
           </Section>
         ) : null}
 
-        <Section title={`Completed today (${completedToday.length})`}>
-          {completedToday.length ? (
-            <TaskList tasks={rows(completedToday)} today={today} newsDesk={newsDesk} />
-          ) : (
-            <EmptyState icon={History} title="Nothing completed yet today" className="py-6" />
-          )}
-        </Section>
+        {/* Finished work leaves the active lists; it stays one tap away for today's record. */}
+        {completedToday.length ? (
+          <details className="rounded-xl border bg-card">
+            <summary className="cursor-pointer px-4 py-3 text-sm font-medium">Completed today ({completedToday.length})</summary>
+            <div className="border-t p-4">
+              <TaskList tasks={rows(completedToday)} today={today} newsDesk={newsDesk} />
+            </div>
+          </details>
+        ) : null}
       </div>
     </>
   );

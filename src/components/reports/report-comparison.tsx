@@ -16,6 +16,8 @@ export type ComparisonRow = {
   blockers: string | null;
   morningSubmittedAt: string | null;
   eveningSubmittedAt: string | null;
+  /** The employee's reporting manager when they submitted (078), else their current one. */
+  managerName?: string | null;
   /** Counts stored with the evening report (shown when it has no task snapshot). */
   storedCounts: { completed: number; notCompleted: number; blocked: number } | null;
 };
@@ -103,6 +105,7 @@ export function ReportComparison({ rows }: { rows: ComparisonRow[] }) {
                         ) : null}
                       </span>
                       <span className="block text-xs text-muted-foreground">{[r.roleLabel, r.team].filter(Boolean).join(" · ")}</span>
+                      <span className="block text-xs text-muted-foreground">Manager: {r.managerName ?? "not set"}</span>
                     </span>
                   </span>
                 </td>

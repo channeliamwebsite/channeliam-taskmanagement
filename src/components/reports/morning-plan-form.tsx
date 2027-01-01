@@ -17,7 +17,7 @@ export type PlannedTask = {
   id: string;
   title: string;
   where: string;
-  priority: Priority;
+  priority: Priority | null;
   carried: boolean;
 };
 

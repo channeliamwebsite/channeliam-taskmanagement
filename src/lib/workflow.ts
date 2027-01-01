@@ -73,6 +73,22 @@ export const PIPELINE_LABELS: Record<PipelineStage, string> = {
   CANCELLED: "Cancelled",
 };
 
+/** Step types offered for new work. Existing REVIEW steps keep working; new items have no approval step. */
+export const NEW_STAGE_KINDS = STAGE_KINDS.filter((k) => k !== "PUBLISHING" && k !== "REVIEW");
+
+export type PublicationState = { label: "Published" | "In progress" | "Pending"; note: string | null; late: boolean };
+/** One platform's publishing status in three words, with the reason when it is still pending. */
+export function publicationState(
+  p: { publishedAt: string | null; taskId: string | null; taskStatus: TaskStatus | null; scheduledAt: string | null },
+  now = Date.now(),
+): PublicationState {
+  if (p.publishedAt) return { label: "Published", note: null, late: false };
+  if (!p.taskId) return { label: "Pending", note: "content not ready yet", late: false };
+  const late = p.scheduledAt !== null && Date.parse(p.scheduledAt) < now;
+  const note = late ? "past its scheduled time" : null;
+  return { label: p.taskStatus === "IN_PROGRESS" ? "In progress" : "Pending", note, late };
+}
+
 export type StageLite = { stageKind: StageKind; status: TaskStatus };
 export type PublicationLite = { isRequired: boolean; taskId: string | null; publishedAt: string | null; verifiedAt: string | null };
 

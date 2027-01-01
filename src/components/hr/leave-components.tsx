@@ -26,6 +26,7 @@ import {
   type LeaveStatus,
   type LeaveType,
 } from "@/lib/hr/leave";
+import { dateOfInstant, formatDate } from "@/lib/domain";
 import { cn } from "@/lib/utils";
 
 const badge = "inline-flex items-center rounded-md px-2 py-0.5 text-xs font-medium whitespace-nowrap ring-1 ring-inset";
@@ -343,7 +344,7 @@ export function LeaveReviewTable({ rows, currentUserId }: { rows: ReviewRow[]; c
                 {a.status === "REJECTED" && a.rejectionReason ? <span className="block truncate text-xs text-destructive">Rejected: {a.rejectionReason}</span> : null}
               </TableCell>
               <TableCell className="text-right tabular-nums">{a.type === "CL" && a.clAvailable !== null ? a.clAvailable : "—"}</TableCell>
-              <TableCell className="whitespace-nowrap text-muted-foreground">{a.createdAt.slice(0, 10)}</TableCell>
+              <TableCell className="whitespace-nowrap text-muted-foreground">{formatDate(dateOfInstant(a.createdAt))}</TableCell>
               <TableCell>
                 <LeaveStatusBadge status={a.status} />
               </TableCell>

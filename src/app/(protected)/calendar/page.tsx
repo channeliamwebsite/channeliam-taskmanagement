@@ -4,14 +4,16 @@ import Link from "next/link";
 import { Suspense } from "react";
 
 import { PageHeader } from "@/components/app/page-header";
-import { CalendarView, type CalendarItem } from "@/components/calendar/calendar-view";
+import { CalendarView } from "@/components/calendar/calendar-view";
 import { CalendarFilters } from "@/components/calendar/calendar-filters";
 import type { Session } from "@/lib/auth/dal";
 import { listClientOptions } from "@/lib/data/clients";
 import { listProjectOptions } from "@/lib/data/projects";
-import { listTasks } from "@/lib/data/tasks";
-import { getWorkspaceMembers, workspaceToday, type Workspace } from "@/lib/data/workspace";
-import { addDaysISO, displayName, formatDate, isOverdue, isPriority, isTaskStatus, weekdayOf } from "@/lib/domain";
+import { calendarDays, entriesByDay, shiftAnchor } from "@/lib/calendar";
+import { listCollaborationTasks, listTasks } from "@/lib/data/tasks";
+import { departmentWorkspacesOf, getCompanyWideMembers, getMyWorkspaces, getWorkspaceMembers, workspaceToday, type Workspace } from "@/lib/data/workspace";
+import { displayName, formatDate, isPriority, isTaskStatus } from "@/lib/domain";
+import { uniqueById } from "@/lib/task-query";
 import { cn } from "@/lib/utils";
 
 import { NoWorkspace, getPageContext } from "../_components/context";
@@ -19,21 +21,14 @@ import { NoWorkspace, getPageContext } from "../_components/context";
 export const metadata: Metadata = { title: "Calendar" };
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+const navButton = "inline-flex size-10 items-center justify-center rounded-lg border hover:bg-muted";
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
-function shiftMonth(date: string, delta: number) {
-  const [y, m] = date.split("-").map(Number);
-  return new Date(Date.UTC(y, m - 1 + delta, 1)).toISOString().slice(0, 10);
-}
-
-/** Monday on or before the date. */
-function weekStart(date: string) {
-  return addDaysISO(date, -((weekdayOf(date) + 6) % 7));
-}
 
 /** Query-param-derived filters, resolved synchronously from searchParams — needed by both the nav shell and the async calendar data below it. */
 type CalendarFilterParams = {
   isAdmin: boolean;
+  /** False for Super Admin, who has no tasks of their own: always the whole company. */
+  hasOwnTasks: boolean;
   scope: "mine" | "all";
   client?: string;
   project?: string;
@@ -53,9 +48,11 @@ export default async function CalendarPage({ searchParams }: PageProps<"/calenda
   const view = get("view") === "week" ? "week" : get("view") === "day" ? "day" : "month";
   const anchor = DATE_RE.test(get("date") ?? "") ? get("date")! : today;
   const isAdmin = session.profile.role !== "INDIVIDUAL";
+  const hasOwnTasks = session.profile.role !== "SUPER_ADMIN";
   const filters: CalendarFilterParams = {
     isAdmin,
-    scope: isAdmin && get("scope") === "all" ? "all" : "mine",
+    hasOwnTasks,
+    scope: !hasOwnTasks || (isAdmin && get("scope") === "all") ? "all" : "mine",
     client: get("client"),
     project: get("project"),
     priority: get("priority"),
@@ -64,29 +61,16 @@ export default async function CalendarPage({ searchParams }: PageProps<"/calenda
     dept: isAdmin ? get("dept") : undefined,
   };
 
-  let days: string[];
-  let prev: string;
-  let next: string;
-  let label: string;
-  if (view === "month") {
-    const first = `${anchor.slice(0, 7)}-01`;
-    const start = weekStart(first);
-    days = Array.from({ length: 42 }, (_, i) => addDaysISO(start, i));
-    prev = shiftMonth(first, -1);
-    next = shiftMonth(first, 1);
-    label = new Date(`${first}T00:00:00Z`).toLocaleDateString("en-US", { month: "long", year: "numeric", timeZone: "UTC" });
-  } else if (view === "week") {
-    const start = weekStart(anchor);
-    days = Array.from({ length: 7 }, (_, i) => addDaysISO(start, i));
-    prev = addDaysISO(start, -7);
-    next = addDaysISO(start, 7);
-    label = `${formatDate(days[0])} – ${formatDate(days[6])}`;
-  } else {
-    days = [anchor];
-    prev = addDaysISO(anchor, -1);
-    next = addDaysISO(anchor, 1);
-    label = new Date(`${anchor}T12:00:00Z`).toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric", year: "numeric", timeZone: "UTC" });
-  }
+  const days = calendarDays(view, anchor);
+  const prev = shiftAnchor(view, anchor, -1);
+  const next = shiftAnchor(view, anchor, 1);
+  const name = (options: Intl.DateTimeFormatOptions) => new Date(`${anchor}T00:00:00Z`).toLocaleDateString("en-US", { ...options, timeZone: "UTC" });
+  const label =
+    view === "month"
+      ? name({ month: "long", year: "numeric" })
+      : view === "week"
+        ? `${formatDate(days[0])} – ${formatDate(days[6])}`
+        : name({ weekday: "long", month: "long", day: "numeric", year: "numeric" });
 
   const base = new URLSearchParams();
   for (const k of ["scope", "client", "project", "priority", "status", "employee", "dept"]) {
@@ -102,36 +86,32 @@ export default async function CalendarPage({ searchParams }: PageProps<"/calenda
 
   return (
     <>
-      <PageHeader title="Calendar" description="Scheduled and due dates for the same tasks shown in My Day, lists and boards." />
-      <div className="mb-3 flex flex-wrap items-center gap-2">
-        <Link href={href({ date: prev })} className="inline-flex size-8 items-center justify-center rounded-lg border hover:bg-muted" aria-label="Previous">
-          <ChevronLeft className="size-4" />
-        </Link>
-        <Link href={href({ date: next })} className="inline-flex size-8 items-center justify-center rounded-lg border hover:bg-muted" aria-label="Next">
-          <ChevronRight className="size-4" />
-        </Link>
-        <Link href={href({ date: today })} className="rounded-lg border px-2.5 py-1 text-xs hover:bg-muted">
-          Today
-        </Link>
-        <h2 className="text-base font-semibold">{label}</h2>
-        <div className="ml-auto inline-flex rounded-lg border bg-muted/40 p-0.5 text-xs font-medium" role="tablist" aria-label="Calendar view">
-          {(["month", "week", "day"] as const).map((v) => {
-            const p = new URLSearchParams(base);
-            p.set("view", v);
-            p.set("date", anchor);
-            return (
-              <Link
-                key={v}
-                href={`/calendar?${p.toString()}`}
-                role="tab"
-                aria-selected={view === v}
-                className={cn("rounded-md px-2.5 py-1 capitalize", view === v ? "bg-background shadow-xs" : "text-muted-foreground")}
-              >
-                {v}
-              </Link>
-            );
-          })}
+      <PageHeader title="Calendar" description="When work is scheduled and when it is due." />
+      <div className="mb-3 flex flex-wrap items-center gap-x-3 gap-y-2">
+        <div className="flex items-center gap-1">
+          <Link href={href({ date: prev })} className={navButton} aria-label={`Previous ${view}`}>
+            <ChevronLeft className="size-5" />
+          </Link>
+          <Link href={href({ date: today })} className="inline-flex h-10 items-center rounded-lg border px-3 text-sm font-medium hover:bg-muted">
+            Today
+          </Link>
+          <Link href={href({ date: next })} className={navButton} aria-label={`Next ${view}`}>
+            <ChevronRight className="size-5" />
+          </Link>
         </div>
+        <h2 className="text-lg font-semibold">{label}</h2>
+        <nav className="inline-flex rounded-lg border bg-muted/40 p-0.5 text-sm font-medium max-sm:w-full sm:ml-auto" aria-label="Calendar view">
+          {(["month", "week", "day"] as const).map((v) => (
+            <Link
+              key={v}
+              href={href({ view: v, date: anchor })}
+              aria-current={view === v ? "page" : undefined}
+              className={cn("flex-1 rounded-md px-4 py-1.5 text-center capitalize", view === v ? "bg-background shadow-xs" : "text-muted-foreground hover:text-foreground")}
+            >
+              {v}
+            </Link>
+          ))}
+        </nav>
       </div>
       {/* Everything below needs the project/member/client-option and task queries;
           isolating it in its own Suspense boundary lets the header and nav shell
@@ -163,12 +143,18 @@ async function CalendarData({
   filters: CalendarFilterParams;
 }) {
   const { scope, client, project, priority, status, employee, dept } = filters;
+  // Same reach as My Tasks and Tasks: own work from every workspace; company-wide
+  // for Super Admin and Operational Manager; the current workspace for an Admin's team.
+  const companyWide = session.profile.role === "SUPER_ADMIN" || session.profile.role === "OPERATIONAL_MANAGER";
+  const myWorkspaces = await getMyWorkspaces();
+  const departmentIdsAll = departmentWorkspacesOf(myWorkspaces).map((w) => w.id);
+  const mine = scope === "mine" && !dept && !employee;
 
   // The calendar shows tasks only (decided 2026-11-06): meetings live on
   // Team Today (super admins) and My Day (admins and individuals).
   const [projects, members, clientOptions] = await Promise.all([
-    listProjectOptions(workspace.id),
-    getWorkspaceMembers(workspace.id),
+    listProjectOptions(workspace.id, { workspaceIds: companyWide ? departmentIdsAll : undefined }),
+    companyWide ? getCompanyWideMembers() : getWorkspaceMembers(workspace.id),
     session.permissions.assignTasks ? listClientOptions(workspace.id) : Promise.resolve([]),
   ]);
   const clientProjectIds =
@@ -184,33 +170,43 @@ async function CalendarData({
         .map((m) => m.userId)
     : undefined;
 
-  const tasks = await listTasks({
-    workspaceId: workspace.id,
-    // Picking an employee or department looks across the team, not just the viewer's own tasks.
-    assigneeId: employee ?? (scope === "mine" && !dept ? session.user.id : undefined),
-    assigneeIds: departmentIds,
+  // Active work by default; finished tasks only when asked for.
+  const shared = {
     status: isTaskStatus(status) ? status : undefined,
-    projectId: project && UUID.test(project) ? project : undefined,
-    projectIds: clientProjectIds,
-    priority: isPriority(priority) ? priority : undefined,
+    openOnly: !isTaskStatus(status) && status !== "all",
+    priority: isPriority(priority) || priority === "none" ? (priority as Parameters<typeof listTasks>[0]["priority"]) : undefined,
     dateRange: { from: days[0]!, to: days.at(-1)! },
-  });
+  };
+  const myWorkspaceIds = myWorkspaces.map((w) => w.id);
+  const [listed, external] = await Promise.all([
+    listTasks({
+      ...shared,
+      workspaceId: workspace.id,
+      workspaceIds: mine ? myWorkspaceIds : companyWide ? departmentIdsAll : undefined,
+      // Picking an employee or department looks across the team, not just the viewer's own tasks.
+      assigneeId: employee ?? (mine ? session.user.id : undefined),
+      assigneeIds: departmentIds,
+      projectId: project && UUID.test(project) ? project : undefined,
+      projectIds: clientProjectIds,
+    }),
+    // Projects shared with me from other departments, as on My Day.
+    mine && !project && !client ? listCollaborationTasks(session.user.id, myWorkspaceIds, shared) : Promise.resolve([]),
+  ]);
 
-  const items: CalendarItem[] = [];
-  for (const t of tasks) {
-    const base = {
+  const entries = entriesByDay(
+    uniqueById([...listed, ...external]).map((t) => ({
       id: t.id,
       title: t.title,
       status: t.status,
       priority: t.priority,
-      overdue: isOverdue(t.dueDate, t.status, today),
+      scheduledDate: t.scheduledDate,
+      scheduledTime: t.scheduledTime,
+      dueDate: t.dueDate,
       where: [t.clientName, t.projectName].filter(Boolean).join(" · "),
-      assignees: t.assignees.map((a) => a.fullName || a.email).join(", "),
-      progress: t.status === "COMPLETED" ? 100 : t.progress,
-    };
-    if (t.scheduledDate) items.push({ ...base, kind: "scheduled", date: t.scheduledDate });
-    if (t.dueDate && t.dueDate !== t.scheduledDate) items.push({ ...base, kind: "due", date: t.dueDate });
-  }
+      assignees: t.assignees.map((a) => a.fullName || a.email).filter(Boolean).join(", "),
+    })),
+    today,
+  );
 
   const memberOptions = members.map((m) => ({
     userId: m.userId,
@@ -227,17 +223,20 @@ async function CalendarData({
     <>
       <CalendarFilters
         isAdmin={filters.isAdmin}
+        hasOwnTasks={filters.hasOwnTasks}
         clients={clients}
         projects={projects}
         employees={memberOptions.filter((m) => m.isActive).sort((a, b) => a.name.localeCompare(b.name))}
       />
       <CalendarView
+        key={`${view}-${anchor}`}
         view={view}
         days={days}
         month={anchor.slice(0, 7)}
         today={today}
-        items={items}
-        canCreate
+        anchor={anchor}
+        entries={entries}
+        canCreate={session.permissions.createTasks}
         workspaceId={workspace.id}
         selfOnly={session.permissions.assignTasks ? null : { userId: session.user.id }}
         projects={projects}
@@ -250,37 +249,21 @@ async function CalendarData({
 
 /** Matches CalendarFilters' + CalendarView's layout closely enough to avoid a layout shift when the real content streams in. */
 function CalendarSkeleton({ view, days }: { view: "month" | "week" | "day"; days: string[] }) {
-  const cellHeight = view === "month" ? "min-h-28" : "min-h-64";
   return (
     <div aria-busy="true" aria-live="polite">
       <span className="sr-only">Loading calendar…</span>
-      <div className="mb-3 flex flex-wrap gap-2">
-        {Array.from({ length: 5 }, (_, i) => (
-          <div key={i} className="h-9 w-32 max-w-[45%] animate-pulse rounded-lg bg-muted sm:max-w-none" />
-        ))}
-      </div>
-      <div className="overflow-hidden rounded-xl border bg-card">
-        {view === "day" ? (
-          <div className={cn("border-l p-1.5", cellHeight)}>
-            <div className="h-4 w-16 animate-pulse rounded bg-muted" />
-          </div>
-        ) : (
-          <div className="grid grid-cols-7 border-l">
-            {view === "month"
-              ? WEEKDAY_LABELS.map((d) => <div key={d} className="border-r border-b bg-muted/40 px-2 py-1.5 text-xs font-medium text-muted-foreground">{d}</div>)
-              : null}
-            {days.map((d) => (
-              <div key={d} className={cn("border-r border-b p-1.5", cellHeight)}>
-                <div className="mb-1 h-4 w-6 animate-pulse rounded bg-muted" />
-                <div className="h-3 w-5/6 animate-pulse rounded bg-muted/60" />
-              </div>
-            ))}
-          </div>
-        )}
-      </div>
-      <div className="mt-2 h-4 w-48 animate-pulse rounded bg-muted/60" />
+      <div className="mb-3 h-9 w-full max-w-md animate-pulse rounded-lg bg-muted" />
+      <div className={cn("rounded-xl border bg-card", view !== "day" && "md:hidden")}><div className="h-72" /></div>
+      {view === "day" ? null : (
+        <div className="hidden grid-cols-7 overflow-hidden rounded-xl border bg-card md:grid">
+          {days.map((d) => (
+            <div key={d} className={cn("border-t border-l p-2", view === "month" ? "min-h-32" : "min-h-96")}>
+              <div className="mb-2 size-5 animate-pulse rounded-full bg-muted" />
+              <div className="h-4 w-5/6 animate-pulse rounded bg-muted/60" />
+            </div>
+          ))}
+        </div>
+      )}
     </div>
   );
 }
-
-const WEEKDAY_LABELS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];

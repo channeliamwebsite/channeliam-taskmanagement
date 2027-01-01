@@ -9,9 +9,10 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { getAttachmentUrl } from "@/lib/actions/verification";
 import type { StageAttachments, TimelineEntry, VerificationAttachment } from "@/lib/data/verification";
 import { formatBytes } from "@/lib/verification-attachments";
+import { formatDateTime } from "@/lib/domain";
 import { type Writing, writingForClipboard } from "@/lib/workflow-workspace";
 
-const when = (iso: string) => new Date(iso).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit", timeZone: "Asia/Kolkata" });
+const when = (iso: string) => formatDateTime(iso);
 
 function ImageCard({ a }: { a: VerificationAttachment }) {
   const [preview, setPreview] = useState<string | null>(null);
@@ -105,8 +106,9 @@ export function AttachmentGrid({ items, empty }: { items: VerificationAttachment
 }
 
 const ENTRY_STYLE: Record<TimelineEntry["type"], { label: string; dot: string }> = {
-  SUBMITTED: { label: "Submitted for review", dot: "bg-primary" },
+  SUBMITTED: { label: "Submitted", dot: "bg-primary" },
   SHARED: { label: "Files shared", dot: "bg-muted-foreground" },
+  REVISED: { label: "Edited after submitting", dot: "bg-primary" },
   CHANGES: { label: "Sent back", dot: "bg-amber-500" },
   APPROVED: { label: "Completed", dot: "bg-emerald-500" },
 };
@@ -136,8 +138,8 @@ export function SubmissionTimeline({ stages, showTitles = true }: { stages: Stag
                   {e.type === "CHANGES" && e.feedback ? (
                     <blockquote className="rounded-lg border-l-2 border-amber-500 bg-amber-500/5 px-3 py-2 text-sm whitespace-pre-wrap">{e.feedback}</blockquote>
                   ) : null}
-                  {e.type === "SUBMITTED" && e.writing ? <WritingView writing={e.writing} /> : null}
-                  {e.type === "SUBMITTED" || e.type === "SHARED" ? <AttachmentGrid items={e.attachments} empty={e.type === "SUBMITTED" && !e.writing ? "No files attached to this submission." : undefined} /> : null}
+                  {(e.type === "SUBMITTED" || e.type === "REVISED") && e.writing ? <WritingView writing={e.writing} /> : null}
+                  {e.type === "SUBMITTED" || e.type === "SHARED" || e.type === "REVISED" ? <AttachmentGrid items={e.attachments} empty={e.type === "SUBMITTED" && !e.writing ? "No files attached to this submission." : undefined} /> : null}
                 </li>
               ))}
             </ol>

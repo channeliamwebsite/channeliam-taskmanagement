@@ -207,3 +207,12 @@ export function formatReportHours(n: number): string {
   const m = Math.round((n - h) * 60);
   return m ? `${h}h ${m}m` : `${h}h`;
 }
+
+/** Status of one person's daily report for one date (078 daily_report_submissions). */
+export type SubmissionStatus = "COMPLETE" | "EVENING_ONLY" | "MORNING_ONLY" | "NOT_SUBMITTED";
+export const SUBMISSION_STATUS_LABELS: Record<SubmissionStatus, string> = {
+  COMPLETE: "Submitted",
+  EVENING_ONLY: "Evening only",
+  MORNING_ONLY: "Evening pending",
+  NOT_SUBMITTED: "Not submitted",
+};

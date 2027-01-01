@@ -1,7 +1,6 @@
 "use client";
 
-import { CalendarDays, KanbanSquare, List, SlidersHorizontal, X } from "lucide-react";
-import Link from "next/link";
+import { SlidersHorizontal, X } from "lucide-react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useState, useTransition } from "react";
 
@@ -18,7 +17,6 @@ export function TaskFilters({
   showProject = true,
   showDepartment = true,
   openByDefault = false,
-  showBoard = true,
 }: {
   projects: { id: string; name: string; clientId?: string | null }[];
   members: { userId: string; name: string; team?: string | null }[];
@@ -28,8 +26,6 @@ export function TaskFilters({
   showDepartment?: boolean;
   /** No status chosen = open tasks only (the /tasks list); "Any status" is then status=all. */
   openByDefault?: boolean;
-  /** False for super admins, who have no task board. */
-  showBoard?: boolean;
 }) {
   const router = useRouter();
   const pathname = usePathname();
@@ -47,7 +43,6 @@ export function TaskFilters({
     startTransition(() => router.replace(`${pathname}?${next.toString()}`, { scroll: false }));
   }
 
-  const view = showBoard && params.get("view") === "board" ? "board" : "list";
   const scope = params.get("scope") ?? "mine";
   const q = params.get("q");
   const FILTER_KEYS = ["project", "client", "assignee", "status", "priority", "dept", "startFrom", "startTo", "dueFrom", "dueTo", "sort", "q"];
@@ -66,7 +61,7 @@ export function TaskFilters({
             {[
               ["mine", "Assigned to me"],
               ["created", "Created by me"],
-              ["all", "All visible"],
+              ["all", "Team"],
             ].map(([value, label]) => (
               <button
                 key={value}
@@ -84,36 +79,6 @@ export function TaskFilters({
             ))}
           </div>
         ) : null}
-        <div className="ml-auto inline-flex rounded-lg border bg-muted/40 p-0.5" role="tablist" aria-label="View">
-          <button
-            type="button"
-            role="tab"
-            aria-selected={view === "list"}
-            onClick={() => update("view", null)}
-            className={cn("inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-xs font-medium pointer-coarse:min-h-10 pointer-coarse:text-[13px]", view === "list" ? "bg-background shadow-xs" : "text-muted-foreground")}
-          >
-            <List className="size-3.5" aria-hidden="true" /> List
-          </button>
-          {showBoard ? (
-            <button
-              type="button"
-              role="tab"
-              aria-selected={view === "board"}
-              onClick={() => update("view", "board")}
-              className={cn("inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-xs font-medium pointer-coarse:min-h-10 pointer-coarse:text-[13px]", view === "board" ? "bg-background shadow-xs" : "text-muted-foreground")}
-            >
-              <KanbanSquare className="size-3.5" aria-hidden="true" /> Board
-            </button>
-          ) : null}
-          {showScope ? (
-            <Link
-              href={`/calendar${scope === "all" ? "?scope=all" : ""}`}
-              className="inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-xs font-medium text-muted-foreground hover:text-foreground pointer-coarse:min-h-10 pointer-coarse:text-[13px]"
-            >
-              <CalendarDays className="size-3.5" aria-hidden="true" /> Calendar
-            </Link>
-          ) : null}
-        </div>
       </div>
       <div className="grid grid-cols-[minmax(0,1fr)_auto] gap-2 sm:flex sm:flex-wrap sm:items-center">
         {showProject && clients.length ? (
@@ -227,6 +192,7 @@ export function TaskFilters({
               {PRIORITY_LABELS[p]}
             </option>
           ))}
+          <option value="none">No priority</option>
         </NativeSelect>
         <NativeSelect
           aria-label="Sort by"
@@ -267,7 +233,6 @@ export function TaskFilters({
             size="sm"
             onClick={() => {
               const next = new URLSearchParams();
-              if (params.get("view")) next.set("view", params.get("view")!);
               if (params.get("scope")) next.set("scope", params.get("scope")!);
               startTransition(() => router.replace(`${pathname}?${next.toString()}`, { scroll: false }));
             }}

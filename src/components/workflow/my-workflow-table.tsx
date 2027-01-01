@@ -4,12 +4,12 @@ import { PriorityBadge, StatusBadge } from "@/components/app/badges";
 import { ClickableRow } from "@/components/app/clickable-row";
 import { PlatformIcon } from "@/components/workflow/platform-icon";
 import { NewsDeskTags } from "@/components/workflow/news-desk-tags";
-import { MarkPublishedButton, StageOwnerActions } from "@/components/workflow/workflow-actions";
+import { PublishButton } from "@/components/workflow/publish-button";
+import { StageOwnerActions, StartStageButton } from "@/components/workflow/workflow-actions";
 import type { MyStage } from "@/lib/data/workflow";
 import { formatDate, formatDateTime } from "@/lib/domain";
 import { myWorkflowLinks, stageLabelOf } from "@/lib/news-desk";
 import { cn } from "@/lib/utils";
-import { DESTINATION_LABELS } from "@/lib/workflow";
 
 type Row = MyStage & { contentType?: string | null };
 
@@ -25,8 +25,15 @@ const NEWS_GRID = "xl:grid-cols-[minmax(20rem,1fr)_6.5rem_7.5rem_8.5rem_auto]";
  * where the full brief, writing, references and files are. Everyone else also
  * sees client / project and the brief, as before.
  */
-export function MyWorkflowTable({ rows, newsDesk, retentionHours }: { rows: Row[]; newsDesk: boolean; retentionHours: number }) {
+export function MyWorkflowTable({ rows, newsDesk }: { rows: Row[]; newsDesk: boolean }) {
   const grid = newsDesk ? NEWS_GRID : GRID;
+  // All of this person's unpublished platforms of one item can be recorded together.
+  const publishTargets = (parentId: string | null, own: Row) =>
+    rows.flatMap((r) =>
+      r.publication && !r.publication.publishedAt && r.status !== "COMPLETED" && (r.id === own.id || (parentId !== null && r.parentId === parentId))
+        ? [{ id: r.publication.id, destination: r.publication.destination }]
+        : [],
+    );
   return (
     <div className="overflow-hidden rounded-xl border bg-card">
       <div className={cn("hidden gap-x-3 border-b bg-muted/40 px-3 py-2 text-xs font-medium text-muted-foreground xl:grid", grid)}>
@@ -103,9 +110,12 @@ export function MyWorkflowTable({ rows, newsDesk, retentionHours }: { rows: Row[
                 {links.workspace ? <Link href={links.workspace} className="text-xs font-medium text-primary hover:underline">Workspace →</Link> : null}
                 {s.publication ? <PlatformIcon destination={s.publication.destination} className="size-5" /> : null}
                 {s.publication && !s.publication.publishedAt && s.status !== "COMPLETED" ? (
-                  <MarkPublishedButton publicationId={s.publication.id} destination={DESTINATION_LABELS[s.publication.destination]} />
+                  <>
+                    {s.status === "TODO" ? <StartStageButton stageId={s.id} /> : null}
+                    <PublishButton targets={publishTargets(s.parentId, s)} preselected={[s.publication.destination]} />
+                  </>
                 ) : s.stageKind !== "PUBLISHING" ? (
-                  <StageOwnerActions stageId={s.id} status={s.status} retentionHours={retentionHours} kind={s.stageKind} />
+                  <StageOwnerActions stageId={s.id} status={s.status} kind={s.stageKind} />
                 ) : null}
               </div>
             </ClickableRow>

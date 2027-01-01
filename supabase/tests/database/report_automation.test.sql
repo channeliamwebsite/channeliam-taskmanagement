@@ -33,11 +33,11 @@ insert into public.workspace_members (workspace_id, user_id) values
   ('9b000000-0000-4000-8000-000000000001', '8a000000-0000-4000-8000-000000000004');
 
 -- Tasks A-D are u1's work for today (scheduled today by default); F is for tomorrow.
-insert into public.tasks (id, project_id, title, status) values
-  ('7c000000-0000-4000-8000-00000000000a', (select id from public.projects where workspace_id = '9b000000-0000-4000-8000-000000000001' and is_default), 'Task A', 'TODO'),
-  ('7c000000-0000-4000-8000-00000000000b', (select id from public.projects where workspace_id = '9b000000-0000-4000-8000-000000000001' and is_default), 'Task B', 'TODO'),
-  ('7c000000-0000-4000-8000-00000000000c', (select id from public.projects where workspace_id = '9b000000-0000-4000-8000-000000000001' and is_default), 'Task C', 'TODO'),
-  ('7c000000-0000-4000-8000-00000000000d', (select id from public.projects where workspace_id = '9b000000-0000-4000-8000-000000000001' and is_default), 'Task D', 'TODO');
+insert into public.tasks (id, project_id, title, status, priority) values
+  ('7c000000-0000-4000-8000-00000000000a', (select id from public.projects where workspace_id = '9b000000-0000-4000-8000-000000000001' and is_default), 'Task A', 'TODO', 'MEDIUM'),
+  ('7c000000-0000-4000-8000-00000000000b', (select id from public.projects where workspace_id = '9b000000-0000-4000-8000-000000000001' and is_default), 'Task B', 'TODO', 'MEDIUM'),
+  ('7c000000-0000-4000-8000-00000000000c', (select id from public.projects where workspace_id = '9b000000-0000-4000-8000-000000000001' and is_default), 'Task C', 'TODO', 'MEDIUM'),
+  ('7c000000-0000-4000-8000-00000000000d', (select id from public.projects where workspace_id = '9b000000-0000-4000-8000-000000000001' and is_default), 'Task D', 'TODO', 'MEDIUM');
 insert into public.tasks (id, project_id, title, status, scheduled_date) values
   ('7c000000-0000-4000-8000-00000000000f', (select id from public.projects where workspace_id = '9b000000-0000-4000-8000-000000000001' and is_default),
    'Task F (tomorrow)', 'TODO', (now() at time zone 'Asia/Kolkata')::date + 1);

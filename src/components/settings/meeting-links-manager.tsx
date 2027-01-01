@@ -13,7 +13,8 @@ import { Label } from "@/components/ui/label";
 import { NativeSelect } from "@/components/ui/native-select";
 import { Textarea } from "@/components/ui/textarea";
 import { createMeetingLink, deleteMeetingLink, getMeetingLinkDeletionImpact, updateMeetingLink } from "@/lib/actions/meetings";
-import { TEAM_OPTIONS } from "@/lib/domain";
+import { TEAM_OPTIONS, formatDate } from "@/lib/domain";
+import { meetingTime } from "@/lib/meetings";
 
 export type MeetingLinkView = {
   id: string;
@@ -287,8 +288,8 @@ export function MeetingLinksManager({
                   {!l.isActive ? <span className="ml-1 text-xs text-muted-foreground">(inactive)</span> : null}
                 </p>
                 <p className="truncate text-xs text-muted-foreground">
-                  {KIND_LABELS[l.kind]} · {l.startsAt ? `${l.startsAt.slice(0, 5)}${l.endsAt ? `–${l.endsAt.slice(0, 5)}` : ""} · ` : ""}
-                  {l.meetingDate ?? "daily"} ·{" "}
+                  {KIND_LABELS[l.kind]} · {l.startsAt ? `${meetingTime(l.startsAt, l.endsAt)} · ` : ""}
+                  {l.meetingDate ? formatDate(l.meetingDate) : "daily"} ·{" "}
                   {l.participantIds.length
                     ? `${l.participantIds.length} participant${l.participantIds.length === 1 ? "" : "s"}`
                     : l.team

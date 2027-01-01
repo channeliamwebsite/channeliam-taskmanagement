@@ -2,7 +2,7 @@ import "server-only";
 
 import { supabaseAttachmentStorage } from "@/lib/attachment-storage";
 import { createClient } from "@/lib/supabase/server";
-import { WRITING_PREFIX, type Writing, approvedSubmission, decodeWriting } from "@/lib/workflow-workspace";
+import { WRITING_PREFIX, type Writing, approvedSubmission, decodeWriting, withRevisions } from "@/lib/workflow-workspace";
 import { FEEDBACK_PREFIX, isExpired, isKept } from "@/lib/verification-attachments";
 
 export type VerificationAttachment = {
@@ -13,6 +13,7 @@ export type VerificationAttachment = {
   url: string | null; // LINK: the https URL; IMAGE/VIDEO: short-lived signed URL (null once expired)
   description: string | null;
   sizeBytes: number | null;
+  uploadedById: string | null;
   uploadedByName: string | null;
   createdAt: string;
   expiresAt: string | null; // null when kept permanently (approved or awaiting review)
@@ -28,7 +29,7 @@ export async function listVerificationAttachments(taskIds: string[]): Promise<Ve
   const supabase = await createClient();
   const { data, error } = await supabase
     .from("task_attachments")
-    .select("id, task_id, kind, file_name, file_url, storage_path, description, file_size, created_at, expires_at, expired_at, submission_id, uploader:profiles!task_attachments_uploaded_by_fkey(full_name, email)")
+    .select("id, task_id, kind, file_name, file_url, storage_path, description, file_size, created_at, expires_at, expired_at, submission_id, uploaded_by, uploader:profiles!task_attachments_uploaded_by_fkey(full_name, email)")
     .in("task_id", taskIds.slice(0, 200))
     .in("kind", ["IMAGE", "VIDEO", "LINK"])
     .order("created_at", { ascending: false })
@@ -51,6 +52,7 @@ export async function listVerificationAttachments(taskIds: string[]): Promise<Ve
       url: r.kind === "LINK" ? r.file_url : expired ? null : (thumbs.get(r.storage_path ?? "") ?? null),
       description: r.description,
       sizeBytes: r.file_size,
+      uploadedById: r.uploaded_by,
       uploadedByName: uploader?.full_name || uploader?.email || null,
       createdAt: r.created_at,
       expiresAt: isKept(r.expires_at) ? null : r.expires_at,
@@ -63,12 +65,14 @@ export async function listVerificationAttachments(taskIds: string[]): Promise<Ve
 export type TimelineEntry =
   | { type: "SUBMITTED"; at: string; round: number; attachments: VerificationAttachment[]; writing: Writing | null }
   | { type: "SHARED"; at: string; attachments: VerificationAttachment[] }
+  /** The owner corrected the step after submitting it. */
+  | { type: "REVISED"; at: string; attachments: VerificationAttachment[]; writing: Writing | null }
   | { type: "CHANGES"; at: string; feedback: string | null; by: string | null }
   | { type: "APPROVED"; at: string };
 export type StageInput = { id: string; title: string; ownerName: string | null; ownerId?: string | null; kind?: string | null; status?: string | null };
 export type StageAttachments = StageInput & {
   entries: TimelineEntry[];
-  /** The approved submission (files and/or writing), shared with later stages. */
+  /** The submission later stages use, including the owner's corrections since. */
   approved: Extract<TimelineEntry, { type: "SUBMITTED" }> | null;
 };
 export type WorkflowAttachments = { brief: { title: string; description: string | null } | null; references: VerificationAttachment[]; stages: StageAttachments[] };
@@ -136,13 +140,21 @@ export async function loadWorkflowAttachments(
         entries.push({ type: "APPROVED", at: h.changed_at });
       }
     }
-    for (const p of pending) entries.push({ type: "SHARED", at: p.at, attachments: p.files });
+    // Files or text added after the last hand-off are corrections by the owner;
+    // on a step that is not handed off they are simply shared files.
+    const handedOff = entries.at(-1)?.type === "APPROVED" ? entries.at(-1)!.at : null;
+    for (const p of pending) {
+      if (handedOff && p.at > handedOff) entries.push({ type: "REVISED", at: p.at, attachments: p.files, writing: null });
+      else entries.push({ type: "SHARED", at: p.at, attachments: p.files });
+    }
+    for (const d of drafts) if (handedOff && d.at > handedOff) entries.push({ type: "REVISED", at: d.at, attachments: [], writing: d.writing });
     for (const n of notes.filter((x) => !x.used)) {
       const author = n.author as { full_name: string | null; email: string | null } | null;
       entries.push({ type: "CHANGES", at: n.created_at, feedback: n.comment.slice(FEEDBACK_PREFIX.length), by: author?.full_name || author?.email || null });
     }
     entries.sort((a, b) => (a.at < b.at ? 1 : -1));
-    return { ...stage, entries, approved: approvedSubmission(entries) as Extract<TimelineEntry, { type: "SUBMITTED" }> | null };
+    const approved = approvedSubmission(entries) as Extract<TimelineEntry, { type: "SUBMITTED" }> | null;
+    return { ...stage, entries, approved: withRevisions(approved, entries.filter((e) => e.type === "REVISED")) };
   });
   const brief = item.data as { title: string; description: string | null } | null;
   return { brief: brief ?? null, references: itemId ? attachments.filter((a) => a.taskId === itemId) : [], stages: result };

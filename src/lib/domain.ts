@@ -146,6 +146,10 @@ export function isTaskType(value: unknown): value is TaskType {
 export function isProjectStatus(value: unknown): value is ProjectStatus {
   return typeof value === "string" && (PROJECT_STATUSES as readonly string[]).includes(value);
 }
+/** Sort position of an optional priority: P1 first, tasks without a priority last. */
+export function priorityRank(priority: Priority | null | undefined) {
+  return priority ? PRIORITY_RANK[priority] : 5;
+}
 export function isRecurrenceType(value: unknown): value is RecurrenceType {
   return typeof value === "string" && (RECURRENCE_TYPES as readonly string[]).includes(value);
 }
@@ -204,35 +208,114 @@ export function isOverdue(dueDate: string | null, status: TaskStatus, today = to
 
 export function formatDate(date: string | null | undefined) {
   if (!date) return "—";
-  // Date-only strings are parsed as local dates to avoid timezone shifts.
+  // Calendar dates have no timezone: built and printed in UTC, so they never shift.
   const [y, m, d] = date.slice(0, 10).split("-").map(Number);
-  return new Date(y, m - 1, d).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
+  return new Date(Date.UTC(y, m - 1, d)).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
 }
 
-/** Timestamps (stored as timestamptz/UTC) shown in the business timezone (IST). */
-export function formatDateTime(value: string | null | undefined, timeZone: string = BUSINESS_TIMEZONE) {
+/**
+ * Timestamps (stored as timestamptz/UTC) shown in the business timezone (IST),
+ * 12-hour: "Jan 4, 5:30 PM". The year is added when it is not the current one.
+ */
+export function formatDateTime(value: string | null | undefined, timeZone: string = BUSINESS_TIMEZONE, now: Date = new Date()) {
   if (!value) return "—";
-  return new Date(value).toLocaleString("en-US", {
+  const at = new Date(value);
+  if (Number.isNaN(at.getTime())) return "—";
+  const sameYear = todayISO(at, timeZone).slice(0, 4) === todayISO(now, timeZone).slice(0, 4);
+  return at.toLocaleString("en-US", {
     month: "short",
     day: "numeric",
+    ...(sameYear ? {} : { year: "numeric" }),
     hour: "numeric",
     minute: "2-digit",
     timeZone,
   });
 }
 
-/** Priority response targets, measured from the task's original created_at timestamp. P1→P4 = URGENT→LOW. */
+/** A timestamp's time of day in the business timezone, 12-hour: "5:30 PM". */
+export function formatTimeOfDay(value: string | null | undefined, timeZone: string = BUSINESS_TIMEZONE) {
+  if (!value) return "—";
+  const at = new Date(value);
+  return Number.isNaN(at.getTime()) ? "—" : at.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit", timeZone });
+}
+
+/** A stored wall-clock time ("09:00" or "09:00:00") as "9:00 AM". No timezone conversion: it already is company time. */
+export function formatClockTime(time: string | null | undefined) {
+  const m = /^(\d{1,2}):(\d{2})/.exec(time ?? "");
+  if (!m) return "—";
+  const h = Number(m[1]);
+  return `${h % 12 || 12}:${m[2]} ${h < 12 ? "AM" : "PM"}`;
+}
+
+/** The calendar day an instant falls on in the business timezone (never slice an ISO timestamp: that is the UTC day). */
+export function dateOfInstant(value: string | Date, timeZone: string = BUSINESS_TIMEZONE) {
+  return todayISO(new Date(value), timeZone);
+}
+
+/** Minutes the timezone is ahead of UTC at an instant. */
+function zoneOffsetMinutes(at: Date, timeZone: string) {
+  const parts = Object.fromEntries(
+    new Intl.DateTimeFormat("en-US", {
+      timeZone, hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit",
+    }).formatToParts(at).map((p) => [p.type, Number(p.value)]),
+  );
+  const wall = Date.UTC(parts.year, parts.month - 1, parts.day, parts.hour, parts.minute, parts.second);
+  return Math.round((wall - Math.floor(at.getTime() / 1000) * 1000) / 60_000);
+}
+
+/**
+ * The instant at which it is `time` on `date` in the company timezone. Used
+ * for every date + time a person types, so the device's own timezone never
+ * matters. Null when either part is not valid.
+ */
+export function companyInstant(date: string, time: string, timeZone: string = BUSINESS_TIMEZONE): Date | null {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !/^\d{2}:\d{2}(:\d{2})?$/.test(time)) return null;
+  const wall = Date.parse(`${date}T${time.length === 5 ? `${time}:00` : time}Z`);
+  if (Number.isNaN(wall)) return null;
+  // The offset is looked up at the resulting instant (twice covers a clock change in between).
+  let at = wall - zoneOffsetMinutes(new Date(wall), timeZone) * 60_000;
+  at = wall - zoneOffsetMinutes(new Date(at), timeZone) * 60_000;
+  return new Date(at);
+}
+
+/** Value of <input type="datetime-local">, read as company time -> ISO instant (null when empty or invalid). */
+export function fromDateTimeInput(value: string | null | undefined, timeZone: string = BUSINESS_TIMEZONE): string | null {
+  const [date, time] = (value ?? "").split("T");
+  return (date && time && companyInstant(date, time, timeZone)?.toISOString()) || null;
+}
+
+/** ISO instant -> value for <input type="datetime-local">, in company time. */
+export function toDateTimeInput(iso: string | null | undefined, timeZone: string = BUSINESS_TIMEZONE): string {
+  if (!iso) return "";
+  const at = new Date(iso);
+  if (Number.isNaN(at.getTime())) return "";
+  return new Date(at.getTime() + zoneOffsetMinutes(at, timeZone) * 60_000).toISOString().slice(0, 16);
+}
+
+/** Start of the working day: when a scheduled task without its own time becomes active. */
+export const WORKDAY_START = "09:00";
+
+/** Priority response targets, measured from when the task becomes active (see slaStart). P1→P4 = URGENT→LOW. */
 export const PRIORITY_TARGET_HOURS: Record<Priority, number> = { URGENT: 2, HIGH: 6, MEDIUM: 48, LOW: 120 };
 
 /**
- * Target completion time: the anchor instant + the priority's target hours.
- * The anchor is always a precise timestamp already (created_at, or "now" as
- * a preview before a task exists) -- display alone is timezone-aware
- * (formatDateTime, IST by default); the instant itself needs no timezone
- * conversion.
+ * When the priority clock starts: on the scheduled date (at the task's own
+ * scheduled time, else the start of the working day), never when the task was
+ * merely created in advance. A task added during its scheduled day, or after
+ * it, starts when it was created. Without a scheduled date: creation.
  */
-export function priorityTarget(anchor: string | Date | null | undefined, priority: Priority): Date | null {
-  if (!anchor) return null;
+export function slaStart(
+  t: { scheduledDate: string | null; scheduledTime?: string | null; createdAt: string | Date },
+  timeZone: string = BUSINESS_TIMEZONE,
+): Date {
+  const created = new Date(t.createdAt);
+  const scheduled = t.scheduledDate ? companyInstant(t.scheduledDate, t.scheduledTime ?? WORKDAY_START, timeZone) : null;
+  return scheduled && scheduled > created ? scheduled : created;
+}
+
+/** Target completion time: the start instant + the priority's target hours; none without a priority. */
+export function priorityTarget(anchor: string | Date | null | undefined, priority: Priority | null | undefined): Date | null {
+  if (!anchor || !priority) return null;
   const start = new Date(anchor);
   if (Number.isNaN(start.getTime())) return null;
   return new Date(start.getTime() + PRIORITY_TARGET_HOURS[priority] * 3_600_000);

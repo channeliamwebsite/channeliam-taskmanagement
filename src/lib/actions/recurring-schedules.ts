@@ -33,7 +33,7 @@ export type RecurringScheduleInput = {
   projectId?: string | null;
   title: string;
   description?: string | null;
-  priority?: Priority;
+  priority?: Priority | null;
   taskType?: TaskType;
   recurrenceType: RecurrenceType;
   /** ISO day-of-week, 1=Monday..7=Sunday. Required for WEEKLY/CUSTOM_WEEKDAYS only. */
@@ -51,7 +51,7 @@ export type RecurringScheduleInput = {
 type ValidatedFields = {
   title: string;
   description: string | null;
-  priority: Priority;
+  priority: Priority | null;
   task_type: TaskType;
   recurrence_type: RecurrenceType;
   days_of_week: number[] | null;
@@ -79,9 +79,9 @@ function validateFields(input: RecurringScheduleInput): ActionResult<ValidatedFi
   const title = cleanText(input.title, 500);
   if (!title) return fail("Title is required.");
 
-  const priority = input.priority ?? "MEDIUM";
+  const priority = input.priority ?? null;
   const taskType = input.taskType ?? "TASK";
-  if (!isPriority(priority) || !isTaskType(taskType)) return fail("Invalid priority or task type.");
+  if ((priority !== null && !isPriority(priority)) || !isTaskType(taskType)) return fail("Invalid priority or task type.");
   if (!isRecurrenceType(input.recurrenceType)) return fail("Invalid recurrence type.");
 
   const days = validateDaysOfWeek(input.recurrenceType, input.daysOfWeek);

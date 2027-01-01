@@ -1,19 +1,18 @@
 import { AlertTriangle, CheckCircle2, CircleDashed, CircleDot, ClipboardList, FileText, ListTodo, Moon, Sunrise } from "lucide-react";
 import type { Metadata } from "next";
 import Link from "next/link";
+import { redirect } from "next/navigation";
 
 import { EmptyState, PageHeader, Section } from "@/components/app/page-header";
 import { UserAvatar } from "@/components/app/user-avatar";
 import { StatCard } from "@/components/dashboard/widgets";
-import { DailyReportForm } from "@/components/reports/daily-report-form";
-import { MorningPlanForm } from "@/components/reports/morning-plan-form";
 import { ReportHistoryList } from "@/components/reports/report-history-list";
 import { ReportComparison, type ComparisonRow } from "@/components/reports/report-comparison";
 import { ROLE_LABELS, type UserRole } from "@/lib/auth/roles";
-import { summarizeDay } from "@/lib/data/daily-summary";
-import { getTaskTitles, isCarriedForward, listTasks } from "@/lib/data/tasks";
+import { listReportSubmissions } from "@/lib/data/report-submissions";
+import { getTaskTitles, listTasks } from "@/lib/data/tasks";
 import { departmentWorkspacesOf, getCompanyWideMembers, getMyWorkspaces, getWorkspaceMembers, workspaceToday } from "@/lib/data/workspace";
-import { displayName, formatDate, formatDateTime, isTaskStatus, PRIORITY_RANK, TASK_STATUS_LABELS } from "@/lib/domain";
+import { displayName, formatDate, formatDateTime, isTaskStatus, TASK_STATUS_LABELS } from "@/lib/domain";
 import { compareReport, hasSubmission, isExpectedReporter, mergeDuplicateReports, summarizeComparisons } from "@/lib/report-compare";
 import { statusCounts } from "@/lib/super-admin-overview";
 import {
@@ -143,58 +142,34 @@ export default async function ReportsPage({ searchParams }: PageProps<"/reports"
     );
   }
 
-  const [mineRes, teamRes, day, members, employeeTasks] = await Promise.all([
-    canSubmit
-      ? supabase.from("daily_reports").select(SELECT).eq("workspace_id", workspace.id).eq("user_id", userId)
-          .order("report_date", { ascending: false }).limit(10)
-      : Promise.resolve({ data: [] as unknown[], error: null }),
+  // Submitting and today's status live on one page: Daily Updates.
+  if (canSubmit) redirect("/daily-updates");
+
+  const [teamRes, members, employeeTasks, submissions] = await Promise.all([
     canViewTeam
       ? isSuperAdmin
         ? supabase.from("daily_reports").select(SELECT).in("workspace_id", departmentWorkspaceIds).eq("report_date", date)
         : supabase.from("daily_reports").select(SELECT).eq("workspace_id", workspace.id).eq("report_date", date)
       : Promise.resolve({ data: [] as unknown[], error: null }),
-    canSubmit
-      ? summarizeDay(workspace.id, userId, today, workspace.timezone)
-      : Promise.resolve({ completed: [], notCompleted: [], blocked: [] }),
     canViewTeam ? (isSuperAdmin ? getCompanyWideMembers() : getWorkspaceMembers(workspace.id)) : Promise.resolve([]),
     // One employee's own tasks, scoped by assignee (RLS still applies) -- not the
     // whole workspace's task list -- for the compact task summary shown when a
     // single employee is selected (dashboard employee-row click-through).
     canViewTeam && employee ? listTasks({ workspaceId: workspace.id, assigneeId: employee }) : Promise.resolve(null),
+    canViewTeam ? listReportSubmissions(date) : Promise.resolve([]),
   ]);
-  if (mineRes.error || teamRes.error) throw loadError("Failed to load reports", mineRes.error ?? teamRes.error);
+  if (teamRes.error) throw loadError("Failed to load reports", teamRes.error);
+  const managerOf = new Map(submissions.map((r) => [r.userId, r.managerName]));
   const employeeTaskCounts = employeeTasks ? statusCounts(employeeTasks, today) : null;
 
-  const mine = mineRes.data as unknown as ReportRow[];
-  const todays = mine.find((r) => r.report_date === today);
   // Titles for the tasks the shown reports refer to — fetched by id (RLS-scoped)
   // rather than loading every task in the workspace.
   const reportedIds = canViewTeam
     ? (teamRes.data as unknown as ReportRow[]).flatMap((r) => [...(r.planned_task_ids ?? []), ...(r.linked_task_ids ?? [])])
     : [];
   const titleOf = new Map([
-    ...[...day.completed, ...day.notCompleted, ...day.blocked].map((t) => [t.id, t.title] as const),
     ...(await getTaskTitles(reportedIds)),
   ]);
-
-  const planned = [...day.notCompleted, ...day.blocked]
-    .sort((a, b) => PRIORITY_RANK[a.priority] - PRIORITY_RANK[b.priority])
-    .map((t) => ({
-      id: t.id,
-      title: t.title,
-      where: [t.clientName, t.projectName].filter(Boolean).join(" · "),
-      priority: t.priority,
-      carried: isCarriedForward(t, today),
-    }));
-
-  const initial = {
-    totalHours: todays && Number(todays.total_hours) > 0 ? String(todays.total_hours) : "",
-    accomplishments: todays?.accomplishments ?? "",
-    workRemaining: todays?.work_remaining ?? "",
-    blockers: todays?.blockers ?? "",
-    tomorrowPlan: todays?.tomorrow_plan ?? "",
-  };
-  const ref = (list: { id: string; title: string }[]) => list.map((t) => ({ id: t.id, title: t.title }));
 
   // Team roster: super admins see everyone; admins see themselves, their direct
   // reports and their own department (RLS lets admins read workspace reports).
@@ -290,6 +265,7 @@ export default async function ReportsPage({ searchParams }: PageProps<"/reports"
         blockers: r?.blockers ?? null,
         morningSubmittedAt: r?.morning_submitted_at ?? null,
         eveningSubmittedAt: r?.evening_submitted_at ?? null,
+        managerName: managerOf.get(m.userId) ?? null,
         // Counts stored with the report; shown for older reports without a task snapshot.
         storedCounts: r?.evening_submitted_at
           ? { completed: r.tasks_completed, notCompleted: r.tasks_in_progress, blocked: r.tasks_blocked }
@@ -303,70 +279,13 @@ export default async function ReportsPage({ searchParams }: PageProps<"/reports"
 
   return (
     <>
-      {canSubmit ? (
-        <PageHeader title="Daily Updates" description="Morning plan and evening report. Task details come from your tasks." />
-      ) : (
-        <PageHeader
-          title="Daily Updates"
-          description="Review and compare the morning plans and evening reports of Admins and Individuals. Super admins do not submit reports."
-        />
-      )}
-      {canSubmit ? (
-        <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_22rem]">
-          <div className="grid min-w-0 content-start gap-6">
-            <Section title={`Morning plan · ${formatDate(today)}`}>
-              <MorningPlanForm
-                workspaceId={workspace.id}
-                tasks={planned}
-                initialNotes={todays?.morning_plan ?? ""}
-                submittedAt={todays?.morning_submitted_at ?? null}
-                updatedAt={todays?.updated_at ?? null}
-              />
-            </Section>
-            <Section title={`Evening report · ${formatDate(today)}`}>
-              <DailyReportForm
-                workspaceId={workspace.id}
-                initial={initial}
-                isUpdate={Boolean(todays?.evening_submitted_at)}
-                completed={ref(day.completed)}
-                inProgress={ref(day.notCompleted.filter((t) => t.status === "IN_PROGRESS" || t.status === "IN_REVIEW"))}
-                pendingTasks={ref(day.notCompleted.filter((t) => t.status !== "IN_PROGRESS" && t.status !== "IN_REVIEW"))}
-                blocked={ref(day.blocked)}
-              />
-            </Section>
-          </div>
-          <Section
-            title="Your recent reports"
-            action={
-              <Link href="/reports?view=history" className="text-xs text-muted-foreground hover:text-foreground hover:underline">
-                View full history
-              </Link>
-            }
-          >
-            {mine.length === 0 ? (
-              <p className="text-sm text-muted-foreground">You haven&apos;t submitted a report yet.</p>
-            ) : (
-              <ul className="-my-2 divide-y">
-                {mine.map((r) => (
-                  <li key={r.id} className="py-2 text-sm">
-                    <div className="flex justify-between">
-                      <span className="font-medium">{formatDate(r.report_date)}</span>
-                      <span className="text-muted-foreground">{hours(Number(r.total_hours))}</span>
-                    </div>
-                    <p className="text-xs text-muted-foreground">
-                      Morning {r.morning_submitted_at ? "✓" : "—"} · Evening {r.evening_submitted_at ? "✓" : "—"} ·{" "}
-                      {r.tasks_completed} done · {r.tasks_in_progress} not completed
-                    </p>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </Section>
-        </div>
-      ) : null}
+      <PageHeader
+        title="Daily Updates"
+        description="Review and compare the morning plans and evening reports of Admins and Individuals. Super admins do not submit reports."
+      />
 
       {canViewTeam ? (
-        <div className={cn("grid gap-4", canSubmit && "mt-6")}>
+        <div className="grid gap-4">
           <div className="flex flex-wrap items-end justify-between gap-3">
             <div>
               {/* canViewTeam is Super Admin only (055); the Admin/Operational Manager "Team updates" branch no longer exists. */}

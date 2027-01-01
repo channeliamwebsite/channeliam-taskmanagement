@@ -16,14 +16,14 @@ import { Textarea } from "@/components/ui/textarea";
 import { cancelWorkItem, deleteWorkItem, updateWorkItem, type WorkItemEdit } from "@/lib/actions/workflow";
 import { PRIORITIES, PRIORITY_LABELS, type Priority } from "@/lib/domain";
 
-type Item = { id: string; title: string; description: string | null; priority: Priority; dueDate: string | null; stageCount: number; publicationCount: number };
+type Item = { id: string; title: string; description: string | null; priority: Priority | null; dueDate: string | null; stageCount: number; publicationCount: number };
 
 /** Edit, cancel (archive) or delete a workflow item. Shown to coordinators; the server and database decide. */
 export function WorkItemManage({ item, canDelete, canCancel }: { item: Item; canDelete: boolean; canCancel: boolean }) {
   const router = useRouter();
   const [dialog, setDialog] = useState<"edit" | "delete" | "cancel" | null>(null);
   const [pending, start] = useTransition();
-  const [form, setForm] = useState({ title: item.title, description: item.description ?? "", priority: item.priority, dueDate: item.dueDate ?? "" });
+  const [form, setForm] = useState({ title: item.title, description: item.description ?? "", priority: item.priority as Priority | null, dueDate: item.dueDate ?? "" });
   const [error, setError] = useState<string | null>(null);
 
   const openEdit = () => {
@@ -113,7 +113,8 @@ export function WorkItemManage({ item, canDelete, canCancel }: { item: Item; can
             <div className="grid grid-cols-2 gap-3">
               <div className="grid gap-1.5">
                 <Label htmlFor="wi-priority">Priority</Label>
-                <NativeSelect id="wi-priority" value={form.priority} onChange={(e) => setForm({ ...form, priority: e.target.value as Priority })} className="h-9">
+                <NativeSelect id="wi-priority" value={form.priority ?? ""} onChange={(e) => setForm({ ...form, priority: (e.target.value || null) as Priority | null })} className="h-9">
+                  <option value="">No priority</option>
                   {PRIORITIES.map((p) => (
                     <option key={p} value={p}>{PRIORITY_LABELS[p]}</option>
                   ))}

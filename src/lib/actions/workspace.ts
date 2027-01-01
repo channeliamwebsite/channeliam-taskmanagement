@@ -5,6 +5,7 @@ import { cookies } from "next/headers";
 
 import { isRole, type UserRole } from "@/lib/auth/roles";
 import { WORKSPACE_COOKIE } from "@/lib/data/workspace";
+import { BUSINESS_TIMEZONE } from "@/lib/domain";
 
 import { NOT_PERMITTED, cleanText, dbError, fail, getActor, isUuid, logGuardRefusal, ok, type ActionResult } from "./shared";
 
@@ -77,19 +78,15 @@ export async function provisionOperationalManagerWorkspace(
   return ok({ id: data as string });
 }
 
-/** Super admin sets the workspace timezone (drives "today", My Day and carry-forward). */
+/** Super admin puts a workspace on the company timezone (drives "today", My Day and carry-forward). */
 export async function updateWorkspaceTimezone(workspaceId: string, timezone: string): Promise<ActionResult> {
   const actor = await getActor();
   if (!actor.ok) return actor;
   if (actor.profile.role !== "SUPER_ADMIN") return fail("Only a super admin can change workspace settings.");
   if (!isUuid(workspaceId)) return fail("Invalid workspace.");
+  // One company timezone everywhere: a workspace can only be set to it.
   const tz = cleanText(timezone, 64);
-  try {
-    if (!tz) throw new Error();
-    new Intl.DateTimeFormat("en-US", { timeZone: tz });
-  } catch {
-    return fail("Choose a valid timezone.");
-  }
+  if (tz !== BUSINESS_TIMEZONE) return fail(`Every workspace uses the company timezone (${BUSINESS_TIMEZONE}).`);
 
   const { data, error } = await actor.supabase.from("workspaces").update({ timezone: tz }).eq("id", workspaceId).select("id");
   if (error) return fail(dbError(error));

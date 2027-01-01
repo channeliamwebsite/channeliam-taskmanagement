@@ -1,7 +1,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 
-import { WRITING_PREFIX, approvedSubmission, cleanWriting, decodeWriting, encodeWriting, workspacePhases, writingForClipboard } from "./workflow-workspace.ts";
+import { WRITING_PREFIX, approvedSubmission, cleanWriting, decodeWriting, encodeWriting, workspacePhases, writingForClipboard, withRevisions } from "./workflow-workspace.ts";
 
 describe("writing submissions", () => {
   it("round-trips through a comment", () => {
@@ -52,5 +52,23 @@ describe("workspacePhases", () => {
     assert.equal(at(["COMPLETED"], ["COMPLETED"], [{ publishedAt: null, verifiedAt: null }]), "done,done,active,waiting");
     assert.equal(at(["COMPLETED"], ["COMPLETED"], [{ publishedAt: "x", verifiedAt: "y" }], true), "done,done,done,done");
     assert.equal(at(["COMPLETED"], ["COMPLETED"], [{ publishedAt: "x", verifiedAt: null }]), "done,done,done,waiting", "published is enough (075)");
+  });
+});
+
+describe("withRevisions (editing after submitting)", () => {
+  const w = (headline: string) => ({ headline, caption: "", body: "" });
+  const approved = { type: "SUBMITTED", at: "1", attachments: ["a"], writing: w("first") };
+  it("keeps the submission when nothing was edited", () => {
+    assert.equal(withRevisions(approved, []), approved);
+    assert.equal(withRevisions(null, [{ attachments: ["b"], writing: null }]), null);
+  });
+  it("uses the newest text and adds later files after the original ones", () => {
+    const r = withRevisions(approved, [
+      { attachments: ["c"], writing: null },
+      { attachments: [], writing: w("third") },
+      { attachments: ["b"], writing: w("second") },
+    ])!;
+    assert.equal(r.writing?.headline, "third");
+    assert.deepEqual(r.attachments, ["a", "b", "c"]);
   });
 });

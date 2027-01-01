@@ -9,17 +9,18 @@ import { StatCard } from "@/components/dashboard/widgets";
 import { Badge } from "@/components/ui/badge";
 import { PlatformLabel } from "@/components/workflow/platform-icon";
 import { AddPublicationButton, EditPublicationButton } from "@/components/workflow/publication-plan";
+import { PublishButton } from "@/components/workflow/publish-button";
 import { AttachmentGrid, SubmissionTimeline, WritingView } from "@/components/workflow/verification-attachments";
 import { AddReferenceButton } from "@/components/workflow/verification-submit";
 import { WorkItemManage } from "@/components/workflow/work-item-manage";
-import { CompleteWorkItemButton, HandoverButton, MarkPublishedButton, StageOwnerActions, StageReviewActions } from "@/components/workflow/workflow-actions";
+import { CompleteWorkItemButton, HandoverButton, StageOwnerActions, StageReviewActions } from "@/components/workflow/workflow-actions";
 import { getTask } from "@/lib/data/tasks";
 import { loadWorkflowAttachments } from "@/lib/data/verification";
 import { retentionHours } from "@/lib/verification-attachments";
 import { workspacePhases } from "@/lib/workflow-workspace";
 import { getWorkItem } from "@/lib/data/workflow";
 import { formatDate, formatDateTime } from "@/lib/domain";
-import { DESTINATIONS, DESTINATION_LABELS, STAGE_LABELS, WORKFLOW_LABELS, formatDuration, itemPhases, stageMetrics } from "@/lib/workflow";
+import { DESTINATIONS, STAGE_LABELS, WORKFLOW_LABELS, formatDuration, itemPhases, stageMetrics } from "@/lib/workflow";
 
 import { getPageContext } from "../../_components/context";
 import { PipelineBadge, canCoordinate, loadFormOptions, pubState } from "../_shared";
@@ -72,9 +73,14 @@ export default async function WorkItemPage({ params, searchParams }: PageProps<"
   const approvedWriting = writingStages.map((s) => s.approved?.writing).filter((w) => w != null);
   const approvedCreative = creativeStages.flatMap((s) => s.approved?.attachments ?? []);
   const lastWriting = (id: string) => {
-    const e = files.stages.find((s) => s.id === id)?.entries.find((x) => x.type === "SUBMITTED" && x.writing);
-    return e && e.type === "SUBMITTED" ? e.writing : null;
+    const e = files.stages.find((s) => s.id === id)?.entries.find((x) => (x.type === "SUBMITTED" || x.type === "REVISED") && x.writing);
+    return e && (e.type === "SUBMITTED" || e.type === "REVISED") ? e.writing : null;
   };
+  // The caller's own current files on a submitted step: what "Edit" may remove.
+  const ownFiles = (id: string) =>
+    (files.stages.find((s) => s.id === id)?.approved?.attachments ?? [])
+      .filter((a) => a.uploadedById === me)
+      .map((a) => ({ id: a.id, name: a.name, kind: a.kind, url: a.kind === "LINK" ? null : a.url }));
   const steps = workspacePhases({
     writing: production.filter((s) => s.stageKind === "WRITING").map((s) => s.status),
     creative: production.filter((s) => s.stageKind === "CREATIVE").map((s) => s.status),
@@ -86,6 +92,10 @@ export default async function WorkItemPage({ params, searchParams }: PageProps<"
   const hasHistory = production.some((s) => s.status !== "TODO" || s.revisions > 0) || item.publications.some((p) => p.publishedAt) || files.references.length > 0 || submitted;
   const manage = !readOnly && coordinator;
   const closed = item.status === "COMPLETED" || item.status === "CANCELLED";
+  // One dialog records every platform this person may publish.
+  const publishable = readOnly ? [] : item.publications
+    .filter((p) => p.taskId && !p.publishedAt && ((p.taskOwnerId ?? p.assigneeId) === me || coordinator))
+    .map((p) => ({ id: p.id, destination: p.destination }));
   const pendingHandover = item.publications.some((p) => !p.taskId) && item.status !== "COMPLETED" && item.status !== "CANCELLED";
 
   return (
@@ -147,7 +157,7 @@ export default async function WorkItemPage({ params, searchParams }: PageProps<"
           <AttachmentGrid items={files.references} empty="No reference materials yet." />
         </Section>
 
-        <Section title="Stage assignments and progress" icon={Layers} description="One owner per stage. Each stage hands off to the next when its owner submits.">
+        <Section title="Steps" icon={Layers} description="Submitting a step passes it to the next person. No approval is needed.">
           {production.length === 0 ? (
             <p className="text-sm text-muted-foreground">No production stages.</p>
           ) : (
@@ -184,7 +194,7 @@ export default async function WorkItemPage({ params, searchParams }: PageProps<"
                           {readOnly ? null : approvable.has(s.id) ? (
                             <StageReviewActions stageId={s.id} status={s.status} />
                           ) : s.ownerId === me ? (
-                            <StageOwnerActions stageId={s.id} status={s.status} retentionHours={retentionHours()} revision={s.changesRequested} kind={s.stageKind} lastWriting={lastWriting(s.id)} />
+                            <StageOwnerActions stageId={s.id} status={s.status} revision={s.changesRequested} kind={s.stageKind} lastWriting={lastWriting(s.id)} files={ownFiles(s.id)} editable={!closed} />
                           ) : null}
                         </td>
                       </tr>
@@ -197,7 +207,7 @@ export default async function WorkItemPage({ params, searchParams }: PageProps<"
         </Section>
 
         {writingStages.length ? (
-          <Section title="Writing" icon={PenLine} description="Headline, caption and copy, shared with creative and posting as soon as it is submitted.">
+          <Section title="Writing" icon={PenLine} description="Headline, caption and copy.">
             <div className="grid gap-4">
               {writingStages.map((s) => {
                 const draft = lastWriting(s.id);
@@ -207,7 +217,7 @@ export default async function WorkItemPage({ params, searchParams }: PageProps<"
                     {s.approved?.writing ? (
                       <><Badge variant="success" className="w-fit">Final writing</Badge><WritingView writing={s.approved.writing} prominent /></>
                     ) : draft ? (
-                      <><Badge variant="warning" className="w-fit">{s.status === "IN_REVIEW" ? "Submitted · not handed off yet" : "Sent back · being revised"}</Badge><WritingView writing={draft} /></>
+                      <><Badge variant="warning" className="w-fit">{s.status === "IN_REVIEW" ? "Submitted" : "Sent back · being revised"}</Badge><WritingView writing={draft} /></>
                     ) : (
                       <p className="text-sm text-muted-foreground">Nothing submitted yet.</p>
                     )}
@@ -219,7 +229,7 @@ export default async function WorkItemPage({ params, searchParams }: PageProps<"
         ) : null}
 
         {creativeStages.length ? (
-          <Section title="Creative" icon={Palette} description="Images, videos and design links, shared with posting as soon as they are submitted and kept permanently.">
+          <Section title="Creative" icon={Palette} description="Images, videos and design links.">
             <div className="grid gap-4">
               {approvedWriting.length ? (
                 <details className="rounded-lg border border-border/70 p-3">
@@ -235,7 +245,7 @@ export default async function WorkItemPage({ params, searchParams }: PageProps<"
                     {s.approved ? (
                       <><Badge variant="success" className="w-fit">Final design</Badge><AttachmentGrid items={s.approved.attachments} empty="Handed off without files." /></>
                     ) : latest && latest.type === "SUBMITTED" ? (
-                      <><Badge variant="warning" className="w-fit">{s.status === "IN_REVIEW" ? "Submitted · not handed off yet" : "Sent back · being revised"}</Badge><AttachmentGrid items={latest.attachments} empty="No files in this submission." /></>
+                      <><Badge variant="warning" className="w-fit">{s.status === "IN_REVIEW" ? "Submitted" : "Sent back · being revised"}</Badge><AttachmentGrid items={latest.attachments} empty="No files in this submission." /></>
                     ) : (
                       <p className="text-sm text-muted-foreground">Nothing submitted yet.</p>
                     )}
@@ -247,11 +257,12 @@ export default async function WorkItemPage({ params, searchParams }: PageProps<"
         ) : null}
 
         <Section
-          title="Posting"
+          title="Publishing"
           icon={Send}
-          description="Each platform is published separately; the workflow is completed when every required platform is published."
+          description={`${item.publications.filter((p) => p.publishedAt).length} of ${item.publications.length} platforms published. The item completes by itself when every required platform is published.`}
           action={
             <span className="flex flex-wrap gap-1.5">
+              {publishable.length ? <PublishButton targets={publishable} label={publishable.length > 1 ? `Mark published (${publishable.length})` : "Mark published"} /> : null}
               {planOpen ? <AddPublicationButton itemId={item.id} available={unplanned} members={members} /> : null}
               {!readOnly && coordinator && pendingHandover ? <HandoverButton itemId={item.id} /> : null}
               {!readOnly && coordinator && item.pipeline === "VERIFICATION" ? <CompleteWorkItemButton itemId={item.id} /> : null}
@@ -259,44 +270,26 @@ export default async function WorkItemPage({ params, searchParams }: PageProps<"
           }
         >
           {item.publications.length === 0 ? (
-            <p className="text-sm text-muted-foreground">No platforms selected for posting.</p>
+            <p className="text-sm text-muted-foreground">No platforms chosen yet.</p>
           ) : (
             <>
             <div className="mb-4 grid gap-3 rounded-lg border border-primary/30 bg-primary/5 p-3">
-              <p className="text-sm font-medium">Ready to post: everything the posting team needs</p>
-              {approvedWriting.length ? approvedWriting.map((w, i) => <WritingView key={i} writing={w} prominent />) : <p className="text-xs text-muted-foreground">Caption: waiting for the submitted writing.</p>}
-              {approvedCreative.length ? <AttachmentGrid items={approvedCreative} /> : <p className="text-xs text-muted-foreground">Creative: waiting for approved creative.</p>}
+              <p className="text-sm font-medium">Content to publish</p>
+              {approvedWriting.length ? approvedWriting.map((w, i) => <WritingView key={i} writing={w} prominent />) : <p className="text-xs text-muted-foreground">Text: not submitted yet.</p>}
+              {approvedCreative.length ? <AttachmentGrid items={approvedCreative} /> : <p className="text-xs text-muted-foreground">Images: not submitted yet.</p>}
               {files.references.some((a) => a.kind === "LINK") ? (
                 <div className="grid gap-1"><span className="text-xs font-medium text-muted-foreground uppercase">Reference links</span><AttachmentGrid items={files.references.filter((a) => a.kind === "LINK")} /></div>
               ) : null}
-              <p className="text-xs text-muted-foreground">Publishing instructions: follow the brief above; the scheduled time for each platform is shown below.</p>
-            </div>
-            <div className="mb-3 grid gap-2 rounded-lg border border-border/70 bg-surface/50 p-3">
-              <div className="flex flex-wrap items-center gap-2 text-sm">
-                <span className="font-medium">Posting</span>
-                <span className="text-muted-foreground">
-                  · {item.publications.length === DESTINATIONS.length ? "All platforms" : `${item.publications.length} platform${item.publications.length === 1 ? "" : "s"}`}
-                  {` · ${item.publications.filter((p) => p.publishedAt).length}/${item.publications.length} published`}
-                </span>
-              </div>
-              <div className="flex flex-wrap gap-1.5">
-                {item.publications.map((p) => (
-                  <Badge key={p.id} variant={pubState(p).tone} className="gap-1">
-                    <PlatformLabel destination={p.destination} /> · {pubState(p).label}
-                  </Badge>
-                ))}
-              </div>
             </div>
             <ul className="-my-2 divide-y divide-border/70">
               {item.publications.map((p) => {
                 const st = pubState(p);
-                const owner = p.taskOwnerId ?? p.assigneeId;
                 return (
                   <li key={p.id} className="grid gap-2 py-3 sm:grid-cols-[1fr_auto] sm:items-center">
                     <div className="grid gap-0.5 text-sm">
                       <span className="flex flex-wrap items-center gap-2">
                         <PlatformLabel destination={p.destination} className="font-medium" />
-                        <Badge variant={st.tone}>{st.label}</Badge>
+                        <Badge variant={st.tone}>{st.text}</Badge>
                         {!p.isRequired ? <Badge variant="neutral">Optional</Badge> : null}
                         {p.taskId ? <Link href={`/tasks/${p.taskId}`} className="text-xs text-primary hover:underline">task →</Link> : null}
                       </span>
@@ -304,7 +297,7 @@ export default async function WorkItemPage({ params, searchParams }: PageProps<"
                         Publisher: {p.taskOwnerName ?? p.assigneeName ?? "coordinator"}
                         {p.scheduledAt ? ` · scheduled ${formatDateTime(p.scheduledAt)}` : ""}
                         {p.publishedAt ? ` · published ${formatDateTime(p.publishedAt)} by ${p.publishedByName ?? "—"}` : ""}
-                        {p.verifiedAt ? ` · verified ${formatDateTime(p.verifiedAt)} by ${p.verifiedByName ?? "—"}` : ""}
+                        {st.label === "Pending" && st.note ? ` · ${st.note}` : ""}
                       </span>
                       {p.publishedUrl ? (
                         <a href={p.publishedUrl} target="_blank" rel="noopener noreferrer" className="truncate text-xs text-primary hover:underline">{p.publishedUrl}</a>
@@ -313,7 +306,7 @@ export default async function WorkItemPage({ params, searchParams }: PageProps<"
                     {readOnly ? null : (
                       <span className="flex flex-wrap gap-1.5">
                         {planOpen && !p.publishedAt ? <EditPublicationButton publication={p} members={members} /> : null}
-                        {p.taskId && !p.publishedAt && (owner === me || coordinator) ? <MarkPublishedButton publicationId={p.id} destination={DESTINATION_LABELS[p.destination]} /> : null}
+                        {publishable.length > 1 && publishable.some((t) => t.id === p.id) ? <PublishButton targets={publishable} preselected={[p.destination]} /> : null}
                       </span>
                     )}
                   </li>

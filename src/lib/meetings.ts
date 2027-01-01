@@ -1,5 +1,7 @@
 // Pure calendar rules for meetings (no I/O, unit-tested).
 
+import { formatClockTime } from "./domain.ts";
+
 export type MeetingSlot = {
   id: string;
   title: string;
@@ -14,10 +16,10 @@ export type MeetingSlot = {
 
 export type MeetingOnDay = { id: string; title: string; url: string; date: string; time: string | null };
 
-/** "15:00–15:30", "15:00" or null. */
+/** "3:00 PM – 3:30 PM", "3:00 PM" or null. */
 export function meetingTime(startsAt: string | null, endsAt: string | null): string | null {
   if (!startsAt) return null;
-  return endsAt ? `${startsAt.slice(0, 5)}–${endsAt.slice(0, 5)}` : startsAt.slice(0, 5);
+  return endsAt ? `${formatClockTime(startsAt)} – ${formatClockTime(endsAt)}` : formatClockTime(startsAt);
 }
 
 /**

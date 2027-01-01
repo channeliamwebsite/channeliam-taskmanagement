@@ -2,16 +2,23 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 import {
-  PRIORITIES,
-  PRIORITY_LABELS,
-  PRIORITY_TARGET_HOURS,
   addDaysISO,
+  dateOfInstant,
+  formatClockTime,
+  formatDateTime,
+  fromDateTimeInput,
   isOverdue,
   isPriority,
   isTaskStatus,
   isWorkingDay,
   nextWorkingDay,
+  PRIORITIES,
+  PRIORITY_LABELS,
+  PRIORITY_TARGET_HOURS,
+  priorityRank,
   priorityTarget,
+  slaStart,
+  toDateTimeInput,
   todayISO,
   weekdayOf,
 } from "./domain.ts";
@@ -60,13 +67,10 @@ describe("isOverdue", () => {
   });
 });
 
-describe("priorityTarget (SLA clock from the task's original created_at)", () => {
-  // Anchor is always created_at -- see priorityTargetAnchor in
-  // src/lib/data/tasks.ts, which is now just `(t) => t.createdAt`. No
-  // scheduled-start-date or assignment-time fallback remains.
+describe("priorityTarget (hours counted from the start instant, see slaStart)", () => {
   const createdAt = "2026-11-20T10:15:00.000Z";
 
-  it("adds each priority's target hours to created_at, for all four priorities", () => {
+  it("adds each priority's target hours to the start, for all four priorities", () => {
     assert.equal(PRIORITY_TARGET_HOURS.URGENT, 2);
     assert.equal(PRIORITY_TARGET_HOURS.HIGH, 6);
     assert.equal(PRIORITY_TARGET_HOURS.MEDIUM, 48);
@@ -110,43 +114,51 @@ describe("priorityTarget (SLA clock from the task's original created_at)", () =>
   });
 });
 
-describe("priorityTargetAnchor contract (mirrors src/lib/data/tasks.ts, server-only so tested here)", () => {
-  // priorityTargetAnchor(t) is now exactly `t.createdAt` -- nothing else.
-  // These tests exercise that one-line selector directly against
-  // TaskSummary-shaped fixtures to lock in requirements 2-4: scheduling and
-  // reassignment can never move the SLA clock, only created_at and priority
-  // can.
-  const anchor = (t: { createdAt: string }) => t.createdAt;
-  const base = {
-    createdAt: "2026-11-20T10:15:00.000Z",
-    startDate: "2026-11-20",
-    scheduledDate: "2026-11-20",
-    priority: "HIGH" as const,
-    assignees: [{ userId: "u1", assignedAt: "2026-11-20T10:16:00.000Z" }],
-  };
+describe("slaStart (the priority clock starts on the scheduled day)", () => {
+  const createdAt = "2026-12-20T10:15:00.000Z";
+  const iso = (t: Parameters<typeof slaStart>[0]) => slaStart(t).toISOString();
 
-  it("changing the scheduled start date never affects the target", () => {
-    const original = priorityTarget(anchor(base), base.priority)!;
-    const rescheduled = { ...base, startDate: "2026-12-25", scheduledDate: "2026-12-25" };
-    assert.equal(priorityTarget(anchor(rescheduled), rescheduled.priority)!.getTime(), original.getTime());
+  it("a task created in advance starts at 9:00 AM IST on its scheduled day, not at creation", () => {
+    assert.equal(iso({ scheduledDate: "2027-01-04", createdAt }), "2027-01-04T03:30:00.000Z");
+    assert.equal(priorityTarget(slaStart({ scheduledDate: "2027-01-04", createdAt }), "URGENT")!.toISOString(), "2027-01-04T05:30:00.000Z");
   });
-
-  it("reassigning the task (new assignee, later assigned_at) never resets the SLA timer", () => {
-    const original = priorityTarget(anchor(base), base.priority)!;
-    const reassigned = { ...base, assignees: [{ userId: "u2", assignedAt: "2026-11-28T09:00:00.000Z" }] };
-    assert.equal(priorityTarget(anchor(reassigned), reassigned.priority)!.getTime(), original.getTime());
+  it("uses the task's own scheduled time when it has one", () => {
+    assert.equal(iso({ scheduledDate: "2027-01-04", scheduledTime: "14:00:00", createdAt }), "2027-01-04T08:30:00.000Z");
   });
-
-  it("editing other fields (title/description-equivalent) never affects the target", () => {
-    const original = priorityTarget(anchor(base), base.priority)!;
-    const edited = { ...base, scheduledDate: "2027-01-01" };
-    assert.equal(priorityTarget(anchor(edited), edited.priority)!.getTime(), original.getTime());
+  it("a task added during or after its scheduled day starts when it was added", () => {
+    assert.equal(iso({ scheduledDate: "2026-12-20", createdAt }), createdAt);
+    assert.equal(iso({ scheduledDate: "2026-12-01", createdAt }), createdAt);
   });
+  it("without a scheduled date it starts at creation", () => {
+    assert.equal(iso({ scheduledDate: null, createdAt }), createdAt);
+  });
+  it("without a priority there is no target at all", () => {
+    assert.equal(priorityTarget(slaStart({ scheduledDate: "2027-01-04", createdAt }), null), null);
+  });
+  it("sorts tasks without a priority after every priority", () => {
+    assert.deepEqual([null, "LOW", "URGENT"].sort((a, b) => priorityRank(a as never) - priorityRank(b as never)), ["URGENT", "LOW", null]);
+  });
+});
 
-  it("changing the priority (same created_at) does change the target", () => {
-    const high = priorityTarget(anchor(base), "HIGH")!;
-    const urgent = priorityTarget(anchor(base), "URGENT")!;
-    assert.notEqual(urgent.getTime(), high.getTime());
+describe("company time (IST) everywhere", () => {
+  const now = new Date("2027-01-02T06:00:00Z");
+  it("shows a 12-hour clock, and the year only when it is another year", () => {
+    assert.equal(formatDateTime("2027-01-01T03:35:00Z", undefined, now).replace(/\u202f/g, " "), "Jan 1, 9:05 AM");
+    assert.match(formatDateTime("2026-12-31T03:35:00Z", undefined, now), /2026/);
+    assert.equal(formatClockTime("00:05"), "12:05 AM");
+    assert.equal(formatClockTime("12:00:00"), "12:00 PM");
+    assert.equal(formatClockTime("17:30"), "5:30 PM");
+  });
+  it("between midnight and 5:30 AM IST the day is already the new one, although UTC is still yesterday", () => {
+    assert.equal(dateOfInstant("2026-12-31T18:30:00Z"), "2027-01-01");
+    assert.equal(dateOfInstant("2026-12-31T18:29:59Z"), "2026-12-31");
+  });
+  it("a typed date and time means company time, whatever the browser's timezone, and comes back unchanged", () => {
+    assert.equal(fromDateTimeInput("2027-01-01T09:00"), "2027-01-01T03:30:00.000Z");
+    assert.equal(toDateTimeInput("2027-01-01T03:30:00.000Z"), "2027-01-01T09:00");
+    assert.equal(toDateTimeInput(fromDateTimeInput("2027-01-01T00:15")), "2027-01-01T00:15");
+    assert.equal(fromDateTimeInput(""), null);
+    assert.equal(fromDateTimeInput("not a date"), null);
   });
 });
 

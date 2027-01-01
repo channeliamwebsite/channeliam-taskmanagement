@@ -64,7 +64,7 @@ export type WorkItem = {
   title: string;
   description: string | null;
   status: TaskStatus;
-  priority: Priority;
+  priority: Priority | null;
   workflowType: WorkflowType;
   departmentId: string | null;
   workspaceId: string;
@@ -126,7 +126,7 @@ const PUB_SELECT = `
 
 type AssigneeRow = { user_id: string; is_primary: boolean; assigned_at: string; profile: Person };
 type ItemRow = {
-  id: string; title: string; description: string | null; status: TaskStatus; priority: Priority; workflow_type: WorkflowType;
+  id: string; title: string; description: string | null; status: TaskStatus; priority: Priority | null; workflow_type: WorkflowType;
   department_id: string | null; workspace_id: string; project_id: string; created_by: string | null; due_date: string | null;
   created_at: string; completed_at: string | null;
   project: { name: string; client_name: string | null; client: { name: string } | null } | null;
@@ -417,7 +417,7 @@ export async function loadTurnaround(from: string, to: string): Promise<Turnarou
 
 export type MyStage = {
   id: string; title: string; status: TaskStatus; stageKind: StageKind; dueDate: string | null; createdAt: string;
-  priority: Priority; scheduledDate: string | null; projectName: string | null;
+  priority: Priority | null; scheduledDate: string | null; projectName: string | null;
   parentId: string | null; parentTitle: string | null; parentBrief: string | null; references: number; clientName: string | null; publication: { id: string; destination: Destination; scheduledAt: string | null; publishedAt: string | null } | null;
 };
 
@@ -439,7 +439,7 @@ export async function listMyStages(userId: string): Promise<MyStage[]> {
     console.error("[data] my stages:", error.code, error.message);
     throw new Error("Failed to load your workflow stages");
   }
-  type Row = { id: string; title: string; status: TaskStatus; priority: Priority; scheduled_date: string | null; stage_kind: StageKind; due_date: string | null; created_at: string; parent_task_id: string | null; project: ItemRow["project"] };
+  type Row = { id: string; title: string; status: TaskStatus; priority: Priority | null; scheduled_date: string | null; stage_kind: StageKind; due_date: string | null; created_at: string; parent_task_id: string | null; project: ItemRow["project"] };
   const rows = (data ?? []) as unknown as Row[];
   const [parents, refs, pubs] = await Promise.all([
     inChunks<{ id: string; title: string; description: string | null }>(rows.map((r) => r.parent_task_id!).filter(Boolean), (part) => supabase.from("tasks").select("id, title, description").in("id", part), "parent titles"),

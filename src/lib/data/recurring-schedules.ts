@@ -13,7 +13,7 @@ export type RecurringSchedule = {
   projectId: string;
   title: string;
   description: string | null;
-  priority: Priority;
+  priority: Priority | null;
   taskType: TaskType;
   recurrenceType: RecurrenceType;
   daysOfWeek: number[] | null;
@@ -41,7 +41,7 @@ type Row = {
   project_id: string;
   title: string;
   description: string | null;
-  priority: Priority;
+  priority: Priority | null;
   task_type: TaskType;
   recurrence_type: RecurrenceType;
   days_of_week: number[] | null;

@@ -7,13 +7,15 @@ import { Badge } from "@/components/ui/badge";
 import { StatCard } from "@/components/dashboard/widgets";
 import { DailyReportForm } from "@/components/reports/daily-report-form";
 import { MorningPlanForm } from "@/components/reports/morning-plan-form";
+import { SubmissionRegister } from "@/components/reports/submission-register";
 import { ReportComparison, type ComparisonRow } from "@/components/reports/report-comparison";
 import { ROLE_LABELS } from "@/lib/auth/roles";
 import { summarizeDay } from "@/lib/data/daily-summary";
 import { loadError } from "@/lib/data/errors";
+import { listReportSubmissions } from "@/lib/data/report-submissions";
 import { getTaskTitles, isCarriedForward } from "@/lib/data/tasks";
 import { departmentWorkspacesOf, getCompanyWideMembers, getMyWorkspaces, workspaceToday } from "@/lib/data/workspace";
-import { displayName, formatDate, PRIORITY_RANK } from "@/lib/domain";
+import { displayName, formatDate, formatDateTime, priorityRank } from "@/lib/domain";
 import { compareReport, hasSubmission, isExpectedReporter, mergeDuplicateReports, summarizeComparisons } from "@/lib/report-compare";
 import { buildReportRoster, reportTaskLabel } from "@/lib/report-history";
 import { createClient } from "@/lib/supabase/server";
@@ -68,7 +70,17 @@ export default async function DailyUpdatesPage({ searchParams }: PageProps<"/dai
   const isSuperAdmin = session.profile.role === "SUPER_ADMIN";
 
   if (canSubmit) {
-    return <PersonalDailyUpdates userId={session.user.id} workspaceId={workspace.id} timeZone={workspace.timezone} today={today} />;
+    const date = (await searchParams).date;
+    return (
+      <PersonalDailyUpdates
+        userId={session.user.id}
+        workspaceId={workspace.id}
+        timeZone={workspace.timezone}
+        today={today}
+        teamDate={typeof date === "string" && DATE_RE.test(date) && date <= today ? date : today}
+        manages={session.profile.role !== "INDIVIDUAL"}
+      />
+    );
   }
   if (isSuperAdmin) {
     const sp = await searchParams;
@@ -83,20 +95,28 @@ export default async function DailyUpdatesPage({ searchParams }: PageProps<"/dai
   );
 }
 
-/** Admin, Operational Manager and Individual: submit their own, see only their own (migration 055). */
+/**
+ * Admin, Operational Manager and Individual: submit their own and read only
+ * their own (055). Whoever manages people also sees when each of them
+ * submitted (078): times and status, never the report itself.
+ */
 async function PersonalDailyUpdates({
   userId,
   workspaceId,
   timeZone,
   today,
+  teamDate,
+  manages,
 }: {
   userId: string;
   workspaceId: string;
   timeZone: string;
   today: string;
+  teamDate: string;
+  manages: boolean;
 }) {
   const supabase = await createClient();
-  const [day, mineRes] = await Promise.all([
+  const [day, mineRes, team] = await Promise.all([
     summarizeDay(workspaceId, userId, today, timeZone),
     supabase
       .from("daily_reports")
@@ -105,6 +125,7 @@ async function PersonalDailyUpdates({
       .eq("user_id", userId)
       .order("report_date", { ascending: false })
       .limit(5),
+    listReportSubmissions(teamDate),
   ]);
   if (mineRes.error) throw loadError("Failed to load your daily updates", mineRes.error);
   const mine = mineRes.data as unknown as ReportRow[];
@@ -114,7 +135,7 @@ async function PersonalDailyUpdates({
   const label = (id: string) => reportTaskLabel(id, titles, false);
 
   const planned = [...day.notCompleted, ...day.blocked]
-    .sort((a, b) => PRIORITY_RANK[a.priority] - PRIORITY_RANK[b.priority])
+    .sort((a, b) => priorityRank(a.priority) - priorityRank(b.priority))
     .map((t) => ({
       id: t.id,
       title: t.title,
@@ -178,11 +199,43 @@ async function PersonalDailyUpdates({
         </Section>
       </div>
 
+      {manages || team.length ? (
+        <Section
+          title="Team submissions"
+          icon={ClipboardList}
+          className="mt-6"
+          description={`${formatDate(teamDate)} · ${team.filter((r) => r.eveningSubmittedAt).length} of ${team.length} evening reports in`}
+          action={
+            <form action="/daily-updates" className="flex items-end gap-2">
+              <input
+                type="date"
+                name="date"
+                aria-label="Report date"
+                defaultValue={teamDate}
+                max={today}
+                className="h-9 rounded-lg border border-input bg-background px-2.5 text-sm"
+              />
+              <button type="submit" className="h-9 rounded-lg border px-3 text-sm hover:bg-muted">
+                Show
+              </button>
+            </form>
+          }
+        >
+          {team.length ? (
+            <SubmissionRegister rows={team} />
+          ) : (
+            <p className="text-sm text-muted-foreground">
+              Nobody reports to you yet. A person&apos;s reporting manager is set on the Employees page.
+            </p>
+          )}
+        </Section>
+      ) : null}
+
       <Section
         title="Recent submissions"
         icon={FileText}
         className="mt-6"
-        description="Your own history -- nobody else can see these except Super Admin."
+        description="Only you and Super Admin can read these. Your manager sees when you submitted, not what you wrote."
         action={
           <Link href="/reports?view=history" className={sectionLinkClass}>
             View full history →
@@ -197,12 +250,12 @@ async function PersonalDailyUpdates({
               <li key={r.id} className="py-2.5 text-sm">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="font-medium">{formatDate(r.report_date)}</span>
-                  <span className="flex items-center gap-1.5">
+                  <span className="flex flex-wrap items-center gap-1.5">
                     <Badge variant={r.morning_submitted_at ? "success" : "default"} className="text-[11px]">
-                      Morning {r.morning_submitted_at ? "✓" : "—"}
+                      Morning {r.morning_submitted_at ? formatDateTime(r.morning_submitted_at) : "—"}
                     </Badge>
                     <Badge variant={r.evening_submitted_at ? "success" : "default"} className="text-[11px]">
-                      Evening {r.evening_submitted_at ? "✓" : "—"}
+                      Evening {r.evening_submitted_at ? formatDateTime(r.evening_submitted_at) : "—"}
                     </Badge>
                   </span>
                 </div>
@@ -230,10 +283,12 @@ async function SuperAdminDailyUpdates({ today, sp }: { today: string; sp: Record
   const employee = UUID.test(get("employee")) ? get("employee") : "";
   const departmentWorkspaceIds = departmentWorkspacesOf(await getMyWorkspaces()).map((w) => w.id);
 
-  const [teamRes, members] = await Promise.all([
+  const [teamRes, members, submissions] = await Promise.all([
     supabase.from("daily_reports").select(SELECT).in("workspace_id", departmentWorkspaceIds).eq("report_date", date),
     getCompanyWideMembers(),
+    listReportSubmissions(date),
   ]);
+  const managerOf = new Map(submissions.map((r) => [r.userId, r.managerName]));
   if (teamRes.error) throw loadError("Failed to load daily updates", teamRes.error);
 
   const reportedIds = (teamRes.data as unknown as ReportRow[]).flatMap((r) => [...(r.planned_task_ids ?? []), ...(r.linked_task_ids ?? [])]);
@@ -285,6 +340,7 @@ async function SuperAdminDailyUpdates({ today, sp }: { today: string; sp: Record
       blockers: r?.blockers ?? null,
       morningSubmittedAt: r?.morning_submitted_at ?? null,
       eveningSubmittedAt: r?.evening_submitted_at ?? null,
+      managerName: managerOf.get(userId) ?? null,
       storedCounts: r?.evening_submitted_at
         ? { completed: r.tasks_completed, notCompleted: r.tasks_in_progress, blocked: r.tasks_blocked }
         : null,

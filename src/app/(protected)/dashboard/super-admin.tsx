@@ -39,7 +39,7 @@ import {
 } from "@/lib/data/super-admin-aggregates";
 import { listTasks } from "@/lib/data/tasks";
 import { getCompanyWideMembers, type Workspace } from "@/lib/data/workspace";
-import { addDaysISO, displayName, formatDate } from "@/lib/domain";
+import { addDaysISO, dateOfInstant, displayName, formatDate } from "@/lib/domain";
 import { dashboardCounts, REPORT_LABELS, type DashboardCounts } from "@/lib/hr/report";
 import {
   departmentProgressFromCounts,
@@ -309,7 +309,7 @@ async function PendingLeave({ day, today }: { day: string; today: string }) {
         <ul className="-my-1 divide-y divide-border/70">
           {pendingLeave.slice(0, 5).map((l) => {
             // Whole days the application has waited, by workspace date.
-            const waiting = Math.max(0, Math.round((Date.parse(today) - Date.parse(l.createdAt.slice(0, 10))) / 86400000));
+            const waiting = Math.max(0, Math.round((Date.parse(today) - Date.parse(dateOfInstant(l.createdAt))) / 86400000));
             return (
               <li key={l.id} className="flex items-center gap-3 py-2.5 text-sm">
                 <span className="flex size-8 shrink-0 items-center justify-center rounded-full bg-brand-soft text-[11px] font-semibold text-brand-soft-foreground">

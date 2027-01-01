@@ -42,20 +42,27 @@ export async function AppShell({ children }: { children: ReactNode }) {
   // Navigation adapts to the role. Hiding a link is only convenience: every
   // route still enforces access on the server (and in RLS).
   const role = session.profile.role;
-  // Every role (2026-11-13 redesign): My Day, My Tasks, Daily Updates,
-  // Calendar, Inbox, in this order. Dashboard is Super Admin's home only --
-  // Admin's and Individual's /dashboard routes still exist and still work if
-  // visited directly, they're just not linked here; My Day is each role's
-  // actual home and already covers the same ground.
+  // Simplified for 2027: daily pages first, then team, publishing, clients and
+  // account. Every existing page keeps its link except the removed Task Board
+  // (the same tasks are in the lists).
   const myWork: NavSection = {
     title: "My work",
     items: [
       { href: "/my-day", label: "My Day", icon: "myday" },
       { href: "/tasks", label: "My Tasks", icon: "tasks" },
-      { href: "/workflow", label: role === "INDIVIDUAL" ? "My Workflow" : "Workflow", icon: "workflow" },
-      { href: "/daily-updates", label: "Daily Updates", icon: "dailyupdates" },
+      ...(role === "INDIVIDUAL" ? [{ href: "/workflow", label: "News & Publishing", icon: "workflow" } as NavItem] : []),
       { href: "/calendar", label: "Calendar", icon: "calendar" },
+      { href: "/daily-updates", label: "Daily Updates", icon: "dailyupdates" },
       { href: "/inbox", label: "Inbox", icon: "inbox", badge: notifications.unread },
+    ],
+  };
+  // Admin and Operational Manager: everything about content in one group.
+  const publishing: NavSection = {
+    title: "News & Publishing",
+    items: [
+      { href: "/workflow", label: "Content Workflow", icon: "workflow" },
+      { href: "/workflow/publishing", label: "Publishing Queue", icon: "publishing" },
+      { href: "/analytics", label: "Turnaround", icon: "turnaround" },
     ],
   };
   const clientsProjects: NavSection = {
@@ -68,15 +75,12 @@ export async function AppShell({ children }: { children: ReactNode }) {
   };
   // Admin only: monitoring the team's work. No separate "Assign Tasks" entry
   // (2026-11-13 redesign) -- assignment happens inside My Tasks itself, which
-  // already has the New Task button and the existing Team Board view.
+  // already has the New Task button.
   const team: NavSection = {
     title: "Team",
     items: [
-      { href: "/team-today", label: "Team Progress", icon: "teamtoday" },
-      { href: "/workflow/publishing", label: "Publishing Queue", icon: "publishing" },
-      { href: "/analytics", label: "Turnaround", icon: "turnaround" },
-      { href: "/attendance", label: "Attendance", icon: "attendance" },
-      { href: "/attendance/leave", label: "Leave / WFH", icon: "leave" },
+      { href: "/tasks?scope=all", label: "Team Tasks", icon: "tasks" },
+      { href: "/team-today", label: "Team Today", icon: "teamtoday" },
     ],
   };
   // Admin only. Settings is also reachable from the header's account menu on
@@ -84,6 +88,8 @@ export async function AppShell({ children }: { children: ReactNode }) {
   const adminAccount: NavSection = {
     title: "Account",
     items: [
+      { href: "/attendance", label: "Attendance", icon: "attendance" },
+      { href: "/attendance/leave", label: "Leave / WFH", icon: "leave" },
       { href: "/attendance/profile", label: "My Profile", icon: "profile" },
       { href: "/settings", label: "Settings", icon: "settings" },
     ],
@@ -148,7 +154,7 @@ export async function AppShell({ children }: { children: ReactNode }) {
   // Operational Manager: company-wide task/project/client work, not the
   // organisation-structure or HR pages (/team, /hr, /client-reports) that
   // superAdminSections links to and that Operational Manager cannot open
-  // (ROUTE_ROLES). Its own My Day/My Tasks/Task Board stay, same as Admin.
+  // (ROUTE_ROLES). Its own My Day/My Tasks stay, same as Admin.
   // Team Today is company-wide here (ROUTE_ROLES, loadTeamToday), unlike
   // Admin's single-workspace view. My Attendance and Leave Applications are
   // the same self-service pages Admin links to -- neither route is in
@@ -160,31 +166,42 @@ export async function AppShell({ children }: { children: ReactNode }) {
       items: [
         { href: "/my-day", label: "My Day", icon: "myday" },
         { href: "/tasks", label: "My Tasks", icon: "tasks" },
+        { href: "/calendar", label: "Calendar", icon: "calendar" },
         { href: "/daily-updates", label: "Daily Updates", icon: "dailyupdates" },
-        { href: "/attendance", label: "My Attendance", icon: "attendance" },
-        { href: "/attendance/leave", label: "Leave Applications", icon: "leave" },
-        { href: "/tasks?view=board&scope=all", label: "Task Board", icon: "board" },
-        { href: "/workflow", label: "Workflow", icon: "workflow" },
-        { href: "/workflow/publishing", label: "Publishing Queue", icon: "publishing" },
-        { href: "/analytics", label: "Turnaround", icon: "turnaround" },
-        { href: "/dashboard", label: "Dashboard", icon: "dashboard" },
-        { href: "/team-today", label: "Team Today", icon: "teamtoday" },
-        { href: "/tasks?scope=all", label: "Tasks", icon: "tasks" },
-        { href: "/projects", label: "Projects", icon: "projects" },
-        { href: "/clients", label: "Clients", icon: "clients" },
         { href: "/inbox", label: "Inbox", icon: "inbox", badge: notifications.unread },
       ],
     },
     {
+      title: "Team",
+      items: [
+        { href: "/dashboard", label: "Team Overview", icon: "dashboard" },
+        { href: "/tasks?scope=all", label: "Team Tasks", icon: "tasks" },
+        { href: "/team-today", label: "Team Today", icon: "teamtoday" },
+      ],
+    },
+    publishing,
+    {
+      title: "Clients & Projects",
+      items: [
+        { href: "/projects", label: "Projects", icon: "projects" },
+        { href: "/clients", label: "Clients", icon: "clients" },
+      ],
+    },
+    {
       title: "Account",
-      items: [{ href: "/settings", label: "Settings", icon: "settings" }],
+      items: [
+        { href: "/attendance", label: "Attendance", icon: "attendance" },
+        { href: "/attendance/leave", label: "Leave / WFH", icon: "leave" },
+        { href: "/attendance/profile", label: "My Profile", icon: "profile" },
+        { href: "/settings", label: "Settings", icon: "settings" },
+      ],
     },
   ];
   const sections: NavSection[] =
     role === "INDIVIDUAL"
       ? [myWork, individualAccount]
       : role === "ADMIN"
-        ? [myWork, clientsProjects, team, adminAccount]
+        ? [myWork, team, publishing, clientsProjects, adminAccount]
         : role === "OPERATIONAL_MANAGER"
           ? operationalManagerSections
           : superAdminSections;

@@ -22,6 +22,7 @@ import {
   formatDateTime,
   formatTargetHours,
   priorityTarget,
+  slaStart,
   todayISO,
   type Priority,
   type TaskStatus,
@@ -46,7 +47,7 @@ export type TaskFormValues = {
   title: string;
   description: string;
   status: TaskStatus;
-  priority: Priority;
+  priority: Priority | null;
   startDate: string;
   scheduledDate: string;
   dueDate: string;
@@ -87,7 +88,7 @@ const EMPTY: TaskFormValues = {
   title: "",
   description: "",
   status: "TODO",
-  priority: "MEDIUM",
+  priority: null,
   startDate: "",
   scheduledDate: "",
   dueDate: "",
@@ -111,7 +112,9 @@ export function TaskFormDialog(props: Props) {
   const initialValues =
     props.mode === "edit"
       ? props.initial
-      : { ...EMPTY, startDate: props.defaultScheduledDate ?? todayISO(), scheduledDate: props.defaultScheduledDate ?? "" };
+      : // One date to choose when creating: "Scheduled for" (stored as the start
+        // date; the server plans the work for that same day).
+        { ...EMPTY, startDate: props.defaultScheduledDate ?? todayISO() };
   const [department, setDepartment] = useState("");
   const [values, setValues] = useState<TaskFormValues>(initialValues);
 
@@ -253,7 +256,7 @@ export function TaskFormDialog(props: Props) {
     setConflict(false);
     if (!values.title.trim()) return setError("Title is required.");
     if (values.startDate && values.dueDate && values.dueDate < values.startDate) {
-      return setError("Due date cannot be before the start date.");
+      return setError(isCreate ? "Due date cannot be before the scheduled date." : "Due date cannot be before the start date.");
     }
     if (repeating && !values.startDate) return setError("Start date is required for a recurring task.");
     if (repeating && repeat === "WEEKLY" && repeatDays.length === 0) {
@@ -390,8 +393,9 @@ export function TaskFormDialog(props: Props) {
 
   const priorityField = (
     <div className="grid gap-1.5">
-      <Label htmlFor="task-priority">Priority</Label>
-      <NativeSelect id="task-priority" value={values.priority} onChange={(e) => set("priority", e.target.value as Priority)}>
+      <Label htmlFor="task-priority">Priority <span className="text-xs text-muted-foreground">(optional)</span></Label>
+      <NativeSelect id="task-priority" value={values.priority ?? ""} onChange={(e) => set("priority", (e.target.value || null) as Priority | null)}>
+        <option value="">No priority</option>
         {PRIORITIES.map((p) => (
           <option key={p} value={p}>
             {PRIORITY_LABELS[p]}
@@ -414,17 +418,15 @@ export function TaskFormDialog(props: Props) {
   );
   const startField = (
     <div className="grid gap-1.5">
-      <Label htmlFor="task-start">Start date{isCreate ? <span className="text-xs text-muted-foreground"> (optional)</span> : null}</Label>
+      <Label htmlFor="task-start">{isCreate ? (repeating ? "Starts on" : "Scheduled for") : "Start date"}</Label>
       <Input id="task-start" type="date" value={values.startDate} onChange={(e) => set("startDate", e.target.value)} className="h-9" />
     </div>
   );
-  // Priority target anchored on created_at -- for a task that doesn't exist
-  // yet, "now" is the preview of what created_at will be the moment Create
-  // is clicked. Recalculates live as the priority changes; deliberately
-  // never reacts to the start date (that must never move the SLA clock).
-  // Informational; never overwrites the due date.
-  const target = isCreate ? priorityTarget(new Date(), values.priority) : null;
-  const targetDate = target ? todayISO(target) : null;
+  // Preview of the priority target: its clock starts on the scheduled day
+  // (domain.ts slaStart), so planning ahead never uses it up. Informational;
+  // no priority means no target, and it never overwrites the due date.
+  const clockStart = isCreate && !repeating ? slaStart({ scheduledDate: values.startDate || null, createdAt: new Date().toISOString() }) : null;
+  const target = clockStart ? priorityTarget(clockStart, values.priority) : null;
   const departments = [
     ...new Set([...TEAM_OPTIONS, ...props.members.map((m) => m.team).filter((t): t is string => Boolean(t))]),
   ];
@@ -432,13 +434,13 @@ export function TaskFormDialog(props: Props) {
 
   const scheduledField = (
     <div className="grid gap-1.5">
-      <Label htmlFor="task-scheduled">{isCreate ? "Plan for (defaults to start date)" : "Scheduled for"}</Label>
+      <Label htmlFor="task-scheduled">Scheduled for</Label>
       <Input id="task-scheduled" type="date" value={values.scheduledDate} onChange={(e) => set("scheduledDate", e.target.value)} className="h-9" />
     </div>
   );
   const dueField = (
     <div className="grid gap-1.5">
-      <Label htmlFor="task-due">Due date{isCreate ? <span className="text-xs text-muted-foreground"> (optional)</span> : null}</Label>
+      <Label htmlFor="task-due">Due date <span className="text-xs text-muted-foreground">(optional)</span></Label>
       <Input id="task-due" type="date" value={values.dueDate} onChange={(e) => set("dueDate", e.target.value)} className="h-9" />
     </div>
   );
@@ -502,7 +504,7 @@ export function TaskFormDialog(props: Props) {
       ) : null}
       {repeating ? (
         <p className="text-xs text-muted-foreground">
-          A separate task is created on each day from the start date, due that same day (the due date above is not used).
+          A separate task is created on each of these days, due that same day.
         </p>
       ) : null}
     </div>
@@ -522,8 +524,8 @@ export function TaskFormDialog(props: Props) {
           <DialogDescription>
             {isCreate
               ? selfOnly
-                ? "Add a task for yourself. Optionally pick a client/project or make it a subtask of one of your tasks."
-                : "Title, priority and at least one assignee are required. Without a due date the priority target applies."
+                ? "Only a title is needed. Everything else is optional."
+                : "Only a title and at least one person are needed. Due date and priority are optional."
               : "Update the task details."}
           </DialogDescription>
         </DialogHeader>
@@ -608,23 +610,16 @@ export function TaskFormDialog(props: Props) {
             <>
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                 {startField}
-                {dueField}
+                {repeating ? null : dueField}
                 {priorityField}
               </div>
 
               {canRepeat ? repeatField : null}
 
-              {target ? (
-                <p className="-mt-1.5 flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground">
-                  <span>
-                    {PRIORITY_LABELS[values.priority]} target: within {formatTargetHours(values.priority)} of creation — by{" "}
-                    <span className="font-medium text-foreground">{formatDateTime(target.toISOString())} IST</span> if created now.
-                  </span>
-                  {targetDate && values.dueDate !== targetDate ? (
-                    <button type="button" className="underline hover:text-foreground" onClick={() => set("dueDate", targetDate)}>
-                      Use target date as due date
-                    </button>
-                  ) : null}
+              {target && values.priority ? (
+                <p className="-mt-1.5 text-xs text-muted-foreground">
+                  {PRIORITY_LABELS[values.priority]} target: finish within {formatTargetHours(values.priority)} of the scheduled day, by{" "}
+                  <span className="font-medium text-foreground">{formatDateTime(target.toISOString())}</span>.
                 </p>
               ) : null}
               {descriptionField}
@@ -684,12 +679,7 @@ export function TaskFormDialog(props: Props) {
                           </NativeSelect>
                         </div>
                       ) : null}
-                      {repeating ? null : (
-                        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                          {statusField}
-                          {scheduledField}
-                        </div>
-                      )}
+                      {repeating ? null : statusField}
                     </>
                   ) : null}
                 </div>

@@ -1,5 +1,7 @@
 // Pure helpers for the super admin's company overview (no I/O, unit-tested).
 
+import { companyInstant } from "./domain.ts";
+
 export type WorkspaceOverview = {
   workspaceId: string;
   name: string;
@@ -16,10 +18,7 @@ export type WorkspaceOverview = {
 
 /** The UTC instant at which `date` (YYYY-MM-DD) begins in `timeZone`. */
 export function startOfDayUtc(date: string, timeZone: string): string {
-  const guess = new Date(`${date}T00:00:00Z`);
-  const local = new Date(guess.toLocaleString("en-US", { timeZone }));
-  const utc = new Date(guess.toLocaleString("en-US", { timeZone: "UTC" }));
-  return new Date(guess.getTime() - (local.getTime() - utc.getTime())).toISOString();
+  return companyInstant(date, "00:00", timeZone)!.toISOString();
 }
 
 type Totals = Omit<WorkspaceOverview, "workspaceId" | "name" | "today">;

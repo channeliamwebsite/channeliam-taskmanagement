@@ -1,6 +1,6 @@
 import "server-only";
 
-import { BUSINESS_TIMEZONE, todayISO } from "@/lib/domain";
+import { BUSINESS_TIMEZONE, dateOfInstant, todayISO } from "@/lib/domain";
 import { addMonths, monthRange } from "@/lib/attendance";
 import { employeeMonth, monthDates, type ReportDay, type ReportTotals } from "@/lib/hr/report";
 import type { LeaveApplication } from "@/lib/hr/leave";
@@ -50,7 +50,7 @@ export async function buildRangeReport(first: string, last: string, filter: Repo
         weeklyOffDays: data.policy.weeklyOffDays,
         policy: data.policy,
         today,
-        joined: employee.joiningDate ?? employee.createdAt.slice(0, 10),
+        joined: employee.joiningDate ?? dateOfInstant(employee.createdAt),
       });
       return { employee, days, totals, applications: data.applicationsByUser.get(employee.userId) ?? [] };
     });

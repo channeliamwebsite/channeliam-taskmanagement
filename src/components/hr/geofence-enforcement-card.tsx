@@ -17,12 +17,10 @@ import {
   type GeofencePolicy,
   type OfficeLocation,
 } from "@/lib/hr/geofence";
+import { formatDateTime } from "@/lib/domain";
 import { cn } from "@/lib/utils";
 
-function when(iso: string | null, timeZone: string): string {
-  if (!iso) return "—";
-  return new Intl.DateTimeFormat("en-IN", { dateStyle: "medium", timeStyle: "short", timeZone }).format(new Date(iso));
-}
+const when = (iso: string | null, timeZone: string) => formatDateTime(iso, timeZone);
 
 /**
  * Super Admin switch for geofence enforcement (072). Opening this page or

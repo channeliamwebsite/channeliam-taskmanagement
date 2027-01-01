@@ -28,8 +28,8 @@ export type ClientReportSnapshot = {
   }[];
   teams: { team: string; completed: number; open: number }[];
   deliverables: { title: string; project_name: string; completed_on: string }[];
-  outstanding: { title: string; project_name: string; priority: string; state: ReportState; due_date: string | null; overdue: boolean }[];
-  next_priorities: { title: string; project_name: string; priority: string; due_date: string | null }[];
+  outstanding: { title: string; project_name: string; priority: string | null; state: ReportState; due_date: string | null; overdue: boolean }[];
+  next_priorities: { title: string; project_name: string; priority: string | null; due_date: string | null }[];
 };
 
 /** What an export needs: the snapshot plus the admin's review notes. */
@@ -50,7 +50,8 @@ const PRIORITY_LABELS: Record<string, string> = { URGENT: "P1 Critical", HIGH: "
 export function stateLabel(state: string) {
   return STATE_LABELS[state as ReportState] ?? state;
 }
-export function priorityLabel(priority: string) {
+export function priorityLabel(priority: string | null) {
+  if (!priority) return "—";
   return PRIORITY_LABELS[priority] ?? priority;
 }
 
@@ -84,7 +85,7 @@ export function importantUpdates(doc: ClientReportDocument): string[] {
 export function nextPriorities(doc: ClientReportDocument): string[] {
   const lines = doc.prioritiesNote ? doc.prioritiesNote.split(/\r?\n/).map((l) => l.trim()).filter(Boolean) : [];
   for (const p of doc.snapshot.next_priorities) {
-    lines.push(`${p.title} (${p.project_name}, ${priorityLabel(p.priority)}${p.due_date ? `, due ${formatReportDate(p.due_date)}` : ""})`);
+    lines.push(`${p.title} (${p.project_name}${p.priority ? `, ${priorityLabel(p.priority)}` : ""}${p.due_date ? `, due ${formatReportDate(p.due_date)}` : ""})`);
   }
   if (!lines.length) lines.push("No open priorities.");
   return lines;

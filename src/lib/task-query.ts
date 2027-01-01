@@ -60,10 +60,12 @@ type Sortable = {
   updated_at: string;
   due_date: string | null;
   start_date: string | null;
-  priority: Priority;
+  priority: Priority | null;
 };
 
 const PRIORITY_RANK: Record<Priority, number> = { URGENT: 0, HIGH: 1, MEDIUM: 2, LOW: 3 };
+/** No priority sorts after P4. */
+const rankOf = (p: Priority | null) => (p ? PRIORITY_RANK[p] : 4);
 
 /**
  * The ordering the database used to apply: the chosen key (dates ascending,
@@ -78,7 +80,7 @@ export function sortTaskRows<Row extends Sortable>(rows: Row[], sort: TaskSort =
       : sort === "start"
         ? date(a.start_date).localeCompare(date(b.start_date))
         : sort === "priority"
-          ? PRIORITY_RANK[a.priority] - PRIORITY_RANK[b.priority]
+          ? rankOf(a.priority) - rankOf(b.priority)
           : 0;
   return [...rows].sort(
     (a, b) => primary(a, b) || b.updated_at.localeCompare(a.updated_at) || a.id.localeCompare(b.id),
@@ -97,7 +99,7 @@ export function taskOrder(sort: TaskSort = "updated"): { column: string; options
   ];
   if (sort === "due") return [{ column: "due_date", options: { ascending: true, nullsFirst: false } }, ...tail];
   if (sort === "start") return [{ column: "start_date", options: { ascending: true, nullsFirst: false } }, ...tail];
-  if (sort === "priority") return [{ column: "priority", options: { ascending: false } }, ...tail];
+  if (sort === "priority") return [{ column: "priority", options: { ascending: false, nullsFirst: false } }, ...tail];
   return tail;
 }
 

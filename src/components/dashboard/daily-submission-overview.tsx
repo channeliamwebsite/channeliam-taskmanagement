@@ -12,7 +12,7 @@ const STATUS_LABEL: Record<TaskStatus, string> = {
   IN_PROGRESS: "In progress",
   IN_REVIEW: "Submitted",
   BLOCKED: "Blocked",
-  COMPLETED: "Verified",
+  COMPLETED: "Completed",
   CANCELLED: "Cancelled",
 };
 
@@ -38,19 +38,18 @@ export function DailySubmissionOverview({
 
   return (
     <div className="grid gap-6">
-      <Section title="Daily Task Submission" icon={ClipboardCheck} description={`Recurring occurrences scheduled for ${formatDate(today)}`}>
-        <div className="mb-5 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+      <Section title="Today's recurring tasks" icon={ClipboardCheck} description={formatDate(today)}>
+        <div className="mb-5 grid grid-cols-2 gap-3 sm:grid-cols-5">
           <StatCard label="Total scheduled" value={stats.total} icon={ListTodo} tone="info" />
           <StatCard label="Pending" value={stats.pending} icon={CircleDashed} tone="warning" />
-          <StatCard label="Submitted for review" value={stats.submittedForReview} icon={ClipboardCheck} tone="violet" />
-          <StatCard label="Awaiting verification" value={stats.awaitingVerification} icon={ClipboardCheck} tone="violet" />
-          <StatCard label="Verified" value={stats.verified} icon={CheckCircle2} tone="success" />
+          <StatCard label="Submitted" value={stats.submittedForReview} icon={ClipboardCheck} tone="violet" />
+          <StatCard label="Completed" value={stats.verified} icon={CheckCircle2} tone="success" />
           <StatCard label="Overdue" value={stats.overdue} icon={AlertTriangle} tone={stats.overdue ? "danger" : "default"} />
         </div>
 
         <div className="grid gap-6 xl:grid-cols-2">
           <div>
-            <h3 className="mb-2 text-sm font-medium">Employee-wise progress</h3>
+            <h3 className="mb-2 text-sm font-medium">By employee</h3>
             {employeeRows.length ? (
               <div className="-mx-4 overflow-x-auto sm:-mx-5">
                 <table className="w-full min-w-[28rem] text-sm">
@@ -60,7 +59,7 @@ export function DailySubmissionOverview({
                       <th className="px-3 py-2 text-right font-medium">Total</th>
                       <th className="px-3 py-2 text-right font-medium">Pending</th>
                       <th className="px-3 py-2 text-right font-medium">Submitted</th>
-                      <th className="px-3 py-2 text-right font-medium">Verified</th>
+                      <th className="px-3 py-2 text-right font-medium">Completed</th>
                       <th className="px-4 py-2 text-right font-medium sm:px-5">Overdue</th>
                     </tr>
                   </thead>
@@ -68,7 +67,7 @@ export function DailySubmissionOverview({
                     {employeeRows.map((r) => (
                       <tr key={r.userId}>
                         <td className="px-4 py-2.5 font-medium sm:px-5">
-                          <Link href={`/reports?employee=${r.userId}`} className="hover:underline">
+                          <Link href={`/tasks?scope=all&assignee=${r.userId}`} className="hover:underline">
                             {r.name}
                           </Link>
                         </td>
@@ -91,7 +90,7 @@ export function DailySubmissionOverview({
 
           <div>
             <div className="mb-2 flex items-center justify-between">
-              <h3 className="text-sm font-medium">Task-wise submission status</h3>
+              <h3 className="text-sm font-medium">By task</h3>
               <Link href="/tasks?scope=all" className={sectionLinkClass}>
                 View all →
               </Link>
@@ -111,7 +110,7 @@ export function DailySubmissionOverview({
                 ))}
               </ul>
             ) : (
-              <p className="text-sm text-muted-foreground">Nothing to review yet.</p>
+              <p className="text-sm text-muted-foreground">No recurring tasks today.</p>
             )}
           </div>
         </div>

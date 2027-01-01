@@ -16,8 +16,8 @@ const m = (id: string, o: Partial<MeetingSlot> = {}): MeetingSlot => ({
 
 describe("meetingTime", () => {
   it("formats start and end times", () => {
-    assert.equal(meetingTime("15:00:00", "15:30:00"), "15:00–15:30");
-    assert.equal(meetingTime("09:30", null), "09:30");
+    assert.equal(meetingTime("15:00:00", "15:30:00"), "3:00 PM – 3:30 PM");
+    assert.equal(meetingTime("09:30", null), "9:30 AM");
     assert.equal(meetingTime(null, "10:00"), null);
   });
 });
@@ -27,12 +27,12 @@ describe("meetingsOnDays (calendar)", () => {
 
   it("puts a one-off meeting on its date only, and nowhere outside the range", () => {
     const out = meetingsOnDays([m("review", { meetingDate: "2026-11-03", startsAt: "15:00", endsAt: "15:30" }), m("later", { meetingDate: "2026-12-01" })], week);
-    assert.deepEqual(out, [{ id: "review", title: "review", url: "https://meet.example.com/review", date: "2026-11-03", time: "15:00–15:30" }]);
+    assert.deepEqual(out, [{ id: "review", title: "review", url: "https://meet.example.com/review", date: "2026-11-03", time: "3:00 PM – 3:30 PM" }]);
   });
 
   it("repeats a daily meeting on every visible day", () => {
     const out = meetingsOnDays([m("standup", { startsAt: "09:30:00" })], week);
-    assert.deepEqual(out.map((o) => `${o.date} ${o.time}`), ["2026-11-02 09:30", "2026-11-03 09:30", "2026-11-04 09:30"]);
+    assert.deepEqual(out.map((o) => `${o.date} ${o.time}`), ["2026-11-02 9:30 AM", "2026-11-03 9:30 AM", "2026-11-04 9:30 AM"]);
   });
 
   it("leaves out inactive (cancelled) meetings", () => {

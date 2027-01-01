@@ -518,6 +518,7 @@ export type Database = {
           planned_task_ids: string[]
           report_date: string
           reporter_team: string | null
+          reporting_manager_id: string | null
           tasks_blocked: number
           tasks_completed: number
           tasks_in_progress: number
@@ -544,6 +545,7 @@ export type Database = {
           planned_task_ids?: string[]
           report_date?: string
           reporter_team?: string | null
+          reporting_manager_id?: string | null
           tasks_blocked?: number
           tasks_completed?: number
           tasks_in_progress?: number
@@ -569,6 +571,7 @@ export type Database = {
           planned_task_ids?: string[]
           report_date?: string
           reporter_team?: string | null
+          reporting_manager_id?: string | null
           tasks_blocked?: number
           tasks_completed?: number
           tasks_in_progress?: number
@@ -1811,7 +1814,7 @@ export type Database = {
           end_date: string | null
           id: string
           primary_assignee_id: string | null
-          priority: Database["public"]["Enums"]["priority_level"]
+          priority: Database["public"]["Enums"]["priority_level"] | null
           project_id: string
           recurrence_type: Database["public"]["Enums"]["recurrence_type"]
           scheduled_time: string
@@ -1833,7 +1836,7 @@ export type Database = {
           end_date?: string | null
           id?: string
           primary_assignee_id?: string | null
-          priority?: Database["public"]["Enums"]["priority_level"]
+          priority?: Database["public"]["Enums"]["priority_level"] | null
           project_id: string
           recurrence_type: Database["public"]["Enums"]["recurrence_type"]
           scheduled_time: string
@@ -1854,7 +1857,7 @@ export type Database = {
           end_date?: string | null
           id?: string
           primary_assignee_id?: string | null
-          priority?: Database["public"]["Enums"]["priority_level"]
+          priority?: Database["public"]["Enums"]["priority_level"] | null
           project_id?: string
           recurrence_type?: Database["public"]["Enums"]["recurrence_type"]
           scheduled_time?: string
@@ -2210,7 +2213,7 @@ export type Database = {
           id: string
           occurrence_date: string | null
           parent_task_id: string | null
-          priority: Database["public"]["Enums"]["priority_level"]
+          priority: Database["public"]["Enums"]["priority_level"] | null
           progress: number
           project_id: string
           recurring_schedule_id: string | null
@@ -2239,7 +2242,7 @@ export type Database = {
           id?: string
           occurrence_date?: string | null
           parent_task_id?: string | null
-          priority?: Database["public"]["Enums"]["priority_level"]
+          priority?: Database["public"]["Enums"]["priority_level"] | null
           progress?: number
           project_id: string
           recurring_schedule_id?: string | null
@@ -2267,7 +2270,7 @@ export type Database = {
           id?: string
           occurrence_date?: string | null
           parent_task_id?: string | null
-          priority?: Database["public"]["Enums"]["priority_level"]
+          priority?: Database["public"]["Enums"]["priority_level"] | null
           progress?: number
           project_id?: string
           recurring_schedule_id?: string | null
@@ -2589,6 +2592,20 @@ export type Database = {
       provision_personal_workspace: {
         Args: { p_name?: string; p_operational_manager_id: string }
         Returns: string
+      }
+      daily_report_submissions: {
+        Args: { p_from: string; p_to: string }
+        Returns: {
+          report_date: string
+          user_id: string
+          employee_name: string | null
+          team: string | null
+          manager_id: string | null
+          manager_name: string | null
+          morning_submitted_at: string | null
+          evening_submitted_at: string | null
+          status: string
+        }[]
       }
       daily_tracking: {
         Args: { p_workspace_id: string }

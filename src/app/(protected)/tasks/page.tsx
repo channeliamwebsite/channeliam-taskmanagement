@@ -3,7 +3,6 @@ import type { Metadata } from "next";
 
 import { EmptyState, PageHeader, Section } from "@/components/app/page-header";
 import { NewTaskButton } from "@/components/tasks/new-task-button";
-import { TaskBoard } from "@/components/tasks/task-board";
 import { TaskFilters } from "@/components/tasks/task-filters";
 import { TaskList } from "@/components/tasks/task-list";
 import { listClientOptions } from "@/lib/data/clients";
@@ -41,9 +40,6 @@ export default async function TasksPage({ searchParams }: PageProps<"/tasks">) {
     return v && ISO_DATE.test(v) ? v : undefined;
   };
   const sort = SORTS.find((s) => s === get("sort"));
-  // Super admins have no task board (oversight happens on the dashboard): a
-  // direct ?view=board link shows the list instead.
-  const view = get("view") === "board" && session.profile.role !== "SUPER_ADMIN" ? "board" : "list";
   const userId = session.user.id;
   const today = workspaceToday(workspace);
   const isSuperAdmin = session.profile.role === "SUPER_ADMIN";
@@ -69,7 +65,7 @@ export default async function TasksPage({ searchParams }: PageProps<"/tasks">) {
   const mineEverywhere = scope === "mine" && !(assignee && UUID.test(assignee));
   const myWorkspaceIds = scope === "mine" ? (await getMyWorkspaces()).map((w) => w.id) : [];
   // Started now so it runs alongside the queries below instead of after them.
-  const externalPromise = scope === "mine" && view !== "board" ? listCollaborationTasks(userId, myWorkspaceIds) : Promise.resolve([]);
+  const externalPromise = scope === "mine" ? listCollaborationTasks(userId, myWorkspaceIds, { openOnly: !isTaskStatus(status) && status !== "all", status: isTaskStatus(status) ? status : undefined }) : Promise.resolve([]);
 
   const optionsPromise = Promise.all([
     // Project/client filter options, company-wide for Super Admin and
@@ -114,7 +110,7 @@ export default async function TasksPage({ searchParams }: PageProps<"/tasks">) {
       createdBy: scope === "created" ? userId : undefined,
       status: statusFilter,
       openOnly: !statusFilter && status !== "all",
-      priority: isPriority(priority) ? priority : undefined,
+      priority: isPriority(priority) || priority === "none" ? priority : undefined,
       search: get("q"),
       assigneeIds: departmentIds,
       startFrom: date("startFrom"),
@@ -159,8 +155,8 @@ export default async function TasksPage({ searchParams }: PageProps<"/tasks">) {
         return { ...c, name: p ? `${c.name} — ${workspaceNameById.get(p.workspaceId) ?? "—"}` : c.name };
       })
     : clients;
-  const title = view === "board" ? "Task Board" : scope === "mine" ? "My Tasks" : "Tasks";
-  const external = externalTasks.length ? withNewsDesk(toTaskRows(externalTasks, session), deskInfo) : [];
+  const title = scope === "mine" ? "My Tasks" : scope === "created" ? "Tasks I created" : "Team Tasks";
+  const external = externalTasks.length ? withNewsDesk(toTaskRows(externalTasks, session, today), deskInfo) : [];
 
   return (
     <>
@@ -182,7 +178,7 @@ export default async function TasksPage({ searchParams }: PageProps<"/tasks">) {
           </div>
         }
       />
-      <TaskFilters projects={filterProjects} members={memberOptions} clients={filterClients} openByDefault showBoard={session.profile.role !== "SUPER_ADMIN"} />
+      <TaskFilters projects={filterProjects} members={memberOptions} clients={filterClients} openByDefault />
       {rows.length === 0 ? (
         <EmptyState
           icon={CheckSquare}
@@ -195,8 +191,6 @@ export default async function TasksPage({ searchParams }: PageProps<"/tasks">) {
               : "Tasks assigned to you will appear here."
           }
         />
-      ) : view === "board" ? (
-        <TaskBoard tasks={rows} today={today} />
       ) : (
         <TaskList tasks={rows} today={today} selectable newsDesk={newsDesk} />
       )}

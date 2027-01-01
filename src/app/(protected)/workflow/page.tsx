@@ -9,7 +9,6 @@ import { MyWorkflowTable } from "@/components/workflow/my-workflow-table";
 import { isNewsDesk, newsDeskInfo } from "@/lib/data/news-desk";
 import { listMyStages, listWorkItems } from "@/lib/data/workflow";
 import { cn } from "@/lib/utils";
-import { retentionHours } from "@/lib/verification-attachments";
 import { PIPELINE_LABELS, WORKFLOW_LABELS, type PipelineStage, type WorkflowType } from "@/lib/workflow";
 
 import { getPageContext } from "../_components/context";
@@ -44,7 +43,7 @@ export default async function WorkflowPage({ searchParams }: PageProps<"/workflo
           <EmptyState icon={Workflow} title="No workflow stages" description="Stages assigned to you will appear here and in My Tasks." />
         ) : (
           <Section title={`Assigned to me (${mine.length})`} icon={Workflow}>
-            <MyWorkflowTable rows={rows} newsDesk={newsDesk} retentionHours={retentionHours()} />
+            <MyWorkflowTable rows={rows} newsDesk={newsDesk} />
           </Section>
         )}
       </>

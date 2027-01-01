@@ -1,56 +1,48 @@
 "use client";
 
 import { Loader2 } from "lucide-react";
-import { useState, useTransition, type FormEvent } from "react";
+import { useTransition } from "react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
-import { Label } from "@/components/ui/label";
-import { NativeSelect } from "@/components/ui/native-select";
 import { updateWorkspaceTimezone } from "@/lib/actions/workspace";
+import { BUSINESS_TIMEZONE } from "@/lib/domain";
 
-const COMMON = [
-  "Asia/Kolkata",
-  "Asia/Dubai",
-  "Asia/Singapore",
-  "Europe/London",
-  "Europe/Berlin",
-  "America/New_York",
-  "America/Los_Angeles",
-  "Australia/Sydney",
-  "UTC",
-];
-
-export function TimezoneForm({ workspaceId, timezone }: { workspaceId: string; timezone: string }) {
-  const [value, setValue] = useState(timezone);
+/**
+ * The one company timezone. Shown, not chosen: a workspace on another zone
+ * would have a different "today" from every time shown in the app, so a super
+ * admin is only offered to put it back.
+ */
+export function CompanyTimezone({ workspaceId, timezone, canFix }: { workspaceId: string; timezone: string; canFix: boolean }) {
   const [pending, startTransition] = useTransition();
-  const options = COMMON.includes(timezone) ? COMMON : [timezone, ...COMMON];
-
-  function onSubmit(event: FormEvent) {
-    event.preventDefault();
-    startTransition(async () => {
-      const r = await updateWorkspaceTimezone(workspaceId, value);
-      if (r.ok) toast.success("Workspace timezone updated");
-      else toast.error(r.error);
-    });
-  }
-
+  const differs = timezone !== BUSINESS_TIMEZONE;
   return (
-    <form onSubmit={onSubmit} className="flex flex-col gap-2 sm:flex-row sm:items-end">
-      <div className="grid flex-1 gap-1.5">
-        <Label htmlFor="workspace-tz">Timezone</Label>
-        <NativeSelect id="workspace-tz" value={value} onChange={(e) => setValue(e.target.value)}>
-          {options.map((tz) => (
-            <option key={tz} value={tz}>
-              {tz}
-            </option>
-          ))}
-        </NativeSelect>
-      </div>
-      <Button type="submit" className="h-9" disabled={pending || value === timezone}>
-        {pending ? <Loader2 className="animate-spin" /> : null}
-        Save
-      </Button>
-    </form>
+    <div className="grid gap-2 text-sm">
+      <p>
+        Company time: <span className="font-medium">India Standard Time ({BUSINESS_TIMEZONE})</span>
+      </p>
+      <p className="text-xs text-muted-foreground">All dates, times, reminders and reports use it, whatever the device is set to.</p>
+      {differs ? (
+        <div className="flex flex-wrap items-center gap-2 rounded-lg bg-amber-50 px-3 py-2 text-amber-900" role="alert">
+          <span>This workspace is set to {timezone}, so its “today” can differ.</span>
+          {canFix ? (
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={pending}
+              onClick={() =>
+                startTransition(async () => {
+                  const r = await updateWorkspaceTimezone(workspaceId, BUSINESS_TIMEZONE);
+                  if (r.ok) toast.success("Workspace now uses company time");
+                  else toast.error(r.error);
+                })
+              }
+            >
+              {pending ? <Loader2 className="animate-spin" /> : null} Use company time
+            </Button>
+          ) : null}
+        </div>
+      ) : null}
+    </div>
   );
 }

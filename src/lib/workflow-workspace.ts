@@ -54,6 +54,22 @@ export function approvedSubmission<T extends Entry>(entriesNewestFirst: T[]): T 
   return entriesNewestFirst.slice(approvedAt + 1).find((e) => e.type === "SUBMITTED") ?? null;
 }
 
+/**
+ * The current version of a handed-off step: its approved submission with later
+ * corrections by the owner applied (newest text wins, added files join).
+ */
+export function withRevisions<A, S extends { attachments: A[]; writing: Writing | null }>(
+  approved: S | null,
+  revisionsNewestFirst: { attachments: A[]; writing: Writing | null }[],
+): S | null {
+  if (!approved || !revisionsNewestFirst.length) return approved;
+  return {
+    ...approved,
+    writing: revisionsNewestFirst.find((r) => r.writing)?.writing ?? approved.writing,
+    attachments: [...approved.attachments, ...[...revisionsNewestFirst].reverse().flatMap((r) => r.attachments)],
+  };
+}
+
 export type PhaseState = "done" | "active" | "waiting";
 /** Writing → Creative → Posting → Completed indicator from stage/publication states. */
 export function workspacePhases(input: {
@@ -67,7 +83,7 @@ export function workspacePhases(input: {
   return [
     { key: "WRITING", label: "Writing", state: state(wDone, true) },
     { key: "CREATIVE", label: "Creative", state: state(cDone && wDone, wDone || input.creative.some((x) => x !== "TODO")) },
-    { key: "POSTING", label: "Posting", state: state(pDone, wDone && cDone) },
+    { key: "POSTING", label: "Publishing", state: state(pDone, wDone && cDone) },
     { key: "COMPLETED", label: "Completed", state: input.completed ? "done" : "waiting" },
   ];
 }

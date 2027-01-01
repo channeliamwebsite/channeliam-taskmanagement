@@ -8,7 +8,7 @@ export function notificationHref(n: { type?: string | null; taskId: string | nul
     case "LEAVE_DECIDED":
       return "/attendance/leave";
     case "REPORT_REMINDER":
-      return "/reports";
+      return "/daily-updates";
     case "MEETING_SCHEDULED":
     case "MEETING_UPDATED":
     case "MEETING_CANCELLED":

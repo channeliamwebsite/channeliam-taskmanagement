@@ -34,7 +34,8 @@ export type TaskInput = {
   title: string;
   description?: string | null;
   status?: TaskStatus;
-  priority?: Priority;
+  /** Optional: null or omitted means "no priority". */
+  priority?: Priority | null;
   taskType?: TaskType;
   startDate?: string | null;
   scheduledDate?: string | null;
@@ -48,7 +49,7 @@ type ValidatedFields = {
   title: string;
   description: string | null;
   status: TaskStatus;
-  priority: Priority;
+  priority: Priority | null;
   task_type: TaskType;
   start_date: string | null;
   scheduled_date: string | null;
@@ -62,9 +63,9 @@ function validateFields(input: Omit<TaskInput, "projectId">): ActionResult<Valid
   if (!title) return fail("Title is required.");
 
   const status = input.status ?? "TODO";
-  const priority = input.priority ?? "MEDIUM";
+  const priority = input.priority ?? null;
   const taskType = input.taskType ?? "TASK";
-  if (!isTaskStatus(status) || !isPriority(priority) || !isTaskType(taskType)) {
+  if (!isTaskStatus(status) || (priority !== null && !isPriority(priority)) || !isTaskType(taskType)) {
     return fail("Invalid status, priority or type.");
   }
 
@@ -115,9 +116,8 @@ export async function createTask(input: TaskInput): Promise<ActionResult<{ id: s
 
   const fields = validateFields(input);
   if (!fields.ok) return fields;
-  // Dates are optional: without a due date the priority target (P1 2 h … P4
-  // 120 h from assignment) is shown instead. The day the work is planned for
-  // defaults to its start date.
+  // Priority and dates are optional. The day the work is planned for (which
+  // also starts the priority clock) defaults to its start date.
   fields.data.scheduled_date ??= fields.data.start_date;
 
   let assignees: { ids: string[]; primary: string | null };
@@ -166,7 +166,7 @@ export async function createTask(input: TaskInput): Promise<ActionResult<{ id: s
     p_parent_task_id: fields.data.parent_task_id ?? undefined,
     p_description: fields.data.description ?? undefined,
     p_status: fields.data.status,
-    p_priority: fields.data.priority,
+    p_priority: fields.data.priority ?? undefined,
     p_task_type: fields.data.task_type,
     p_start_date: fields.data.start_date ?? undefined,
     p_scheduled_date: fields.data.scheduled_date ?? undefined,

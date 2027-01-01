@@ -10,7 +10,7 @@ describe("notificationHref", () => {
   it("sends leave and report notifications to their pages", () => {
     assert.equal(notificationHref({ type: "LEAVE_SUBMITTED", taskId: null }), "/hr/leave");
     assert.equal(notificationHref({ type: "LEAVE_DECIDED", taskId: null }), "/attendance/leave");
-    assert.equal(notificationHref({ type: "REPORT_REMINDER", taskId: null }), "/reports");
+    assert.equal(notificationHref({ type: "REPORT_REMINDER", taskId: null }), "/daily-updates");
     assert.equal(notificationHref({ type: "MEETING_SCHEDULED", taskId: null }), "/calendar");
   });
   it("keeps the old default for everything else", () => {

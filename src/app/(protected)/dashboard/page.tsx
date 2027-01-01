@@ -34,7 +34,7 @@ import {
   type Workspace,
   workspaceToday,
 } from "@/lib/data/workspace";
-import { BUSINESS_TIMEZONE, PRIORITY_RANK, addDaysISO, displayName, formatDate, formatDateTime, isOverdue, todayISO } from "@/lib/domain";
+import { BUSINESS_TIMEZONE, addDaysISO, displayName, formatDate, formatDateTime, isOverdue, priorityRank, todayISO } from "@/lib/domain";
 import { isCompletedOn, isInTodaysWorkload } from "@/lib/scheduling";
 import type { DateRange } from "@/lib/super-admin-overview";
 import { createClient } from "@/lib/supabase/server";
@@ -453,7 +453,7 @@ function AdminDashboard({
 
       {awaitingReview.length ? (
         <Section
-          title={`Awaiting your review (${awaitingReview.length})`}
+          title={`Ready to complete (${awaitingReview.length})`}
           className="mb-6"
           action={
             <Link href="/tasks?scope=all&status=IN_REVIEW" className={textLink}>
@@ -462,7 +462,7 @@ function AdminDashboard({
           }
         >
           <p className="mb-2 text-xs text-muted-foreground">
-            Work you handed out that is ready for review. Approve marks it completed.
+            Work you handed out that is marked as in review.
           </p>
           <ul className="-my-2 divide-y">
             {awaitingReview.slice(0, 10).map((t) => (
@@ -521,7 +521,7 @@ function AdminDashboard({
         className="mb-6"
         action={
           <span className="flex flex-wrap justify-end gap-x-3 gap-y-1">
-            <Link href="/reports" className={textLink}>
+            <Link href="/daily-updates" className={textLink}>
               Daily reports
             </Link>
             <Link href="/team-today" className={textLink}>
@@ -600,7 +600,7 @@ function IndividualDashboard({ session, tasks, projects, today, report, timeZone
     .sort(
       (a, b) =>
         Number(isOverdue(b.dueDate, b.status, today)) - Number(isOverdue(a.dueDate, a.status, today)) ||
-        PRIORITY_RANK[a.priority] - PRIORITY_RANK[b.priority] ||
+        priorityRank(a.priority) - priorityRank(b.priority) ||
         byDue(a, b),
     );
   const overdueCount = todays.filter((t) => isOverdue(t.dueDate, t.status, today)).length;
@@ -689,7 +689,7 @@ function IndividualDashboard({ session, tasks, projects, today, report, timeZone
               </span>
             </li>
           </ul>
-          <Link href="/reports" className={buttonVariants({ variant: "outline", className: "mt-4 h-9 w-full" })}>
+          <Link href="/daily-updates" className={buttonVariants({ variant: "outline", className: "mt-4 h-9 w-full" })}>
             {!report?.morning_submitted_at
               ? "Submit morning plan"
               : !report?.evening_submitted_at

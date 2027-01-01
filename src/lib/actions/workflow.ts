@@ -4,7 +4,7 @@ import { refresh } from "@/lib/refresh-all";
 
 import { isPriority, type Priority } from "@/lib/domain";
 import { FEEDBACK_PREFIX } from "@/lib/verification-attachments";
-import { isDestination, isStageKind, isWorkflowType, type Destination, type StageKind, type WorkflowType } from "@/lib/workflow";
+import { DESTINATIONS, isDestination, isStageKind, isWorkflowType, type Destination, type StageKind, type WorkflowType } from "@/lib/workflow";
 
 import { NOT_PERMITTED, cleanText, dbError, fail, getActor, isUuid, ok, parseDate, resolveDefaultProjectId, type ActionResult } from "./shared";
 
@@ -24,7 +24,7 @@ export type WorkItemInput = {
   workspaceId?: string | null;
   ownerId: string;
   departmentId?: string | null;
-  priority?: Priority;
+  priority?: Priority | null;
   dueDate?: string | null;
   stages: { title: string; kind: StageKind; assigneeId: string; departmentId?: string | null; dueDate?: string | null }[];
   publications: { destination: Destination; assigneeId?: string | null; scheduledAt?: string | null; isRequired?: boolean }[];
@@ -39,12 +39,12 @@ export async function createWorkItem(input: WorkItemInput): Promise<ActionResult
   const title = cleanText(input.title, 500);
   if (!title) return fail("Title is required.");
   if (!isUuid(input.ownerId)) return fail("Choose who coordinates this item.");
-  const priority = input.priority ?? "MEDIUM";
-  if (!isPriority(priority)) return fail("Invalid priority.");
+  const priority = input.priority ?? null;
+  if (priority !== null && !isPriority(priority)) return fail("Invalid priority.");
   const dueDate = parseDate(input.dueDate);
   if (dueDate === undefined) return fail("Due date must be valid.");
   if (input.departmentId && !isUuid(input.departmentId)) return fail("Invalid department.");
-  if (input.stages.length > 12 || input.publications.length > 3) return fail("Too many stages or destinations.");
+  if (input.stages.length > 12 || input.publications.length > DESTINATIONS.length) return fail("Too many stages or destinations.");
 
   const stages = [];
   for (const s of input.stages) {
@@ -81,7 +81,7 @@ export async function createWorkItem(input: WorkItemInput): Promise<ActionResult
     p_owner_id: input.ownerId,
     p_department_id: input.departmentId || undefined,
     p_description: cleanText(input.description, 20000) ?? undefined,
-    p_priority: priority,
+    p_priority: priority ?? undefined,
     p_due_date: dueDate ?? undefined,
     p_stages: stages,
     p_publications: publications,
@@ -110,7 +110,7 @@ export async function addStage(itemId: string, stage: { title: string; kind: Sta
     p_stage_kind: stage.kind,
     p_department_id: dept?.department_id ?? undefined,
     p_parent_task_id: itemId,
-    p_priority: item.priority,
+    p_priority: item.priority ?? undefined,
     p_due_date: due ?? undefined,
   });
   if (error) return fail(dbError(error, "Could not add the stage."));
@@ -162,13 +162,18 @@ export async function handoverWorkItem(itemId: string): Promise<ActionResult<{ c
   return ok({ created: data ?? 0 });
 }
 
-export async function markPublished(publicationId: string, url: string | null, publishedAt: string | null = null): Promise<ActionResult> {
+/**
+ * Records one or several platforms as published in one step. The link is
+ * optional; the time is the server's now unless an earlier one is given.
+ * Each platform is its own database call (064 re-checks every one), so a
+ * refusal on one never undoes the others: the result names what failed.
+ */
+export async function markPublished(entries: { id: string; url?: string | null }[], publishedAt: string | null = null): Promise<ActionResult<{ published: string[] }>> {
   const actor = await writer();
   if (!actor.ok) return actor;
-  if (!isUuid(publicationId)) return fail("Invalid publication.");
-  const clean = cleanText(url, 2000);
-  if (!clean) return fail("Add the link to the published post.");
-  if (!/^https?:\/\//i.test(clean)) return fail("The link must start with http:// or https://");
+  if (!Array.isArray(entries) || !entries.length || entries.length > DESTINATIONS.length || entries.some((e) => !isUuid(e?.id))) return fail("Choose at least one platform.");
+  const clean = entries.map((e) => ({ id: e.id, url: cleanText(e.url, 2000) }));
+  if (clean.some((e) => e.url && !/^https?:\/\//i.test(e.url))) return fail("Links must start with http:// or https://");
   // Optional actual publishing time (e.g. posted earlier from the phone): not in the future, at most 30 days back.
   let at: string | undefined;
   if (publishedAt) {
@@ -177,10 +182,16 @@ export async function markPublished(publicationId: string, url: string | null, p
       return fail("The publishing time must be within the last 30 days and not in the future.");
     at = new Date(t).toISOString();
   }
-  const { error } = await actor.supabase.rpc("mark_publication_published", { p_publication: publicationId, p_url: clean, p_published_at: at });
-  if (error) return fail(dbError(error, "Could not record the publishing."));
+  const published: string[] = [];
+  let problem: string | null = null;
+  for (const e of clean) {
+    const { error } = await actor.supabase.rpc("mark_publication_published", { p_publication: e.id, p_url: e.url ?? undefined, p_published_at: at });
+    if (error) problem = dbError(error, "Could not record the publishing.");
+    else published.push(e.id);
+  }
   refresh();
-  return ok();
+  if (problem) return fail(published.length ? `${published.length} recorded, ${clean.length - published.length} not: ${problem}` : problem);
+  return ok({ published });
 }
 
 export async function updatePublicationPlan(
@@ -208,16 +219,26 @@ export async function updatePublicationPlan(
   return ok();
 }
 
-export async function addPublication(itemId: string, destination: Destination, assigneeId: string | null, scheduledAt: string | null): Promise<ActionResult> {
+/** Adds one or more platforms with the same publisher and time (one insert: all or none). */
+export async function addPublications(itemId: string, destinations: Destination[], assigneeId: string | null, scheduledAt: string | null): Promise<ActionResult> {
   const actor = await writer();
   if (!actor.ok) return actor;
-  if (!isUuid(itemId) || !isDestination(destination) || (assigneeId && !isUuid(assigneeId))) return fail("Invalid publishing destination.");
+  if (!isUuid(itemId) || (assigneeId && !isUuid(assigneeId))) return fail("Invalid publishing plan.");
+  const chosen = [...new Set(Array.isArray(destinations) ? destinations : [])];
+  if (!chosen.length || !chosen.every(isDestination)) return fail("Choose at least one platform.");
   const at = scheduledAt ? new Date(scheduledAt) : null;
   if (at && Number.isNaN(at.getTime())) return fail("Scheduled time must be valid.");
-  const { error } = await actor.supabase.from("task_publications").insert({
-    work_item_id: itemId, destination, assignee_id: assigneeId || null, scheduled_at: at?.toISOString() ?? null,
-  });
-  if (error) return fail(dbError(error, "Could not add the destination."));
+  const { error } = await actor.supabase.from("task_publications").insert(
+    chosen.map((destination) => ({ work_item_id: itemId, destination, assignee_id: assigneeId || null, scheduled_at: at?.toISOString() ?? null })),
+  );
+  if (error) return fail(dbError(error, "Could not add the platforms."));
+  // Content already finished: the new publishers get their tasks now, without a separate hand-over click.
+  const { data: open, error: openError } = await actor.supabase
+    .from("tasks").select("id").eq("parent_task_id", itemId).neq("stage_kind", "PUBLISHING").not("status", "in", "(COMPLETED,CANCELLED)").limit(1);
+  if (!openError && !open.length) {
+    const { error: handover } = await actor.supabase.rpc("handover_work_item", { p_work_item: itemId });
+    if (handover) console.error("Handover of added platforms failed", handover);
+  }
   refresh();
   return ok();
 }
@@ -235,14 +256,14 @@ async function coordinator() {
   return actor;
 }
 
-export type WorkItemEdit = { title?: string; description?: string | null; priority?: Priority; dueDate?: string | null };
+export type WorkItemEdit = { title?: string; description?: string | null; priority?: Priority | null; dueDate?: string | null };
 
 /** Saves only the fields the form changed. */
 export async function updateWorkItem(itemId: string, changes: WorkItemEdit): Promise<ActionResult> {
   const actor = await coordinator();
   if (!actor.ok) return actor;
   if (!isUuid(itemId)) return fail("Invalid item.");
-  const update: { title?: string; description?: string | null; priority?: Priority; due_date?: string | null } = {};
+  const update: { title?: string; description?: string | null; priority?: Priority | null; due_date?: string | null } = {};
   if (changes.title !== undefined) {
     const title = cleanText(changes.title, 500);
     if (!title) return fail("Title is required.");
@@ -250,7 +271,7 @@ export async function updateWorkItem(itemId: string, changes: WorkItemEdit): Pro
   }
   if (changes.description !== undefined) update.description = cleanText(changes.description, 20000);
   if (changes.priority !== undefined) {
-    if (!isPriority(changes.priority)) return fail("Invalid priority.");
+    if (changes.priority !== null && !isPriority(changes.priority)) return fail("Invalid priority.");
     update.priority = changes.priority;
   }
   if (changes.dueDate !== undefined) {

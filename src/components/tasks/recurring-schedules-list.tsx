@@ -7,7 +7,7 @@ import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { setRecurringScheduleStatus } from "@/lib/actions/recurring-schedules";
-import { formatDate, type RecurringScheduleStatus } from "@/lib/domain";
+import { RECURRING_SCHEDULE_STATUS_LABELS, formatClockTime, formatDate, type RecurringScheduleStatus } from "@/lib/domain";
 import { describeRecurrence } from "@/lib/recurrence";
 import type { RecurringSchedule } from "@/lib/data/recurring-schedules";
 
@@ -46,11 +46,11 @@ export function RecurringSchedulesList({ schedules, canManage }: { schedules: Re
           <div className="min-w-0 flex-1">
             <p className="truncate font-medium">{s.title}</p>
             <p className="truncate text-xs text-muted-foreground">
-              {describeRecurrence(s)} · {s.scheduledTime.slice(0, 5)} · from {formatDate(s.startDate)}
+              {describeRecurrence(s)} · {formatClockTime(s.scheduledTime)} · from {formatDate(s.startDate)}
               {s.endDate ? ` to ${formatDate(s.endDate)}` : ""}
             </p>
           </div>
-          <Badge variant={STATUS_TONE[s.status]}>{s.status}</Badge>
+          <Badge variant={STATUS_TONE[s.status]}>{RECURRING_SCHEDULE_STATUS_LABELS[s.status]}</Badge>
           {canManage ? (
             <div className="flex shrink-0 gap-1.5">
               {s.status === "ACTIVE" ? (

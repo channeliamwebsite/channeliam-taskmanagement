@@ -2,6 +2,7 @@
 
 import { refresh } from "@/lib/refresh-all";
 
+import { todayISO } from "@/lib/domain";
 import { isIsoDate } from "@/lib/hr/leave";
 import { decryptPan, encryptPan, normalizeAadhaarLast4, normalizePan, panLast4 } from "@/lib/hr/pan";
 import { allPanKeys, currentPanKey, isPanKeyConfigured } from "@/lib/hr/pan-key";
@@ -49,7 +50,7 @@ export async function updateHrProfile(userId: string, input: Partial<HrProfileIn
   const gender = text(input.gender, 20);
   if (gender && !GENDERS.includes(gender as (typeof GENDERS)[number])) return fail("Choose a valid gender.");
   const dob = text(input.dateOfBirth, 10);
-  const today = new Date().toISOString().slice(0, 10);
+  const today = todayISO();
   if (dob && (!isIsoDate(dob) || dob > today || dob < "1900-01-01")) return fail("Enter a valid date of birth (not in the future).");
   const joining = text(input.joiningDate, 10);
   if (joining && (!isIsoDate(joining) || joining < "1990-01-01")) return fail("Enter a valid joining date.");

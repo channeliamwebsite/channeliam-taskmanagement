@@ -3,7 +3,7 @@ import "server-only";
 import { cache } from "react";
 
 import type { Session } from "@/lib/auth/dal";
-import { formatDateTime, priorityTarget, todayISO, type Priority, type TaskStatus, type TaskType } from "@/lib/domain";
+import { formatDateTime, priorityTarget, slaStart, todayISO, type Priority, type TaskStatus, type TaskType } from "@/lib/domain";
 import { isCarriedForward as isCarriedForwardPure, taskFlags as taskFlagsPure } from "@/lib/scheduling";
 import { createClient } from "@/lib/supabase/server";
 import { canAssignTaskAs, canEditOrDeleteOwnTaskAs, canManageTaskAs } from "@/lib/task-permissions";
@@ -26,7 +26,8 @@ export type TaskSummary = {
   id: string;
   title: string;
   status: TaskStatus;
-  priority: Priority;
+  /** Optional since 078: null = no priority chosen, so no priority target either. */
+  priority: Priority | null;
   taskType: TaskType;
   startDate: string | null;
   /** Day the work is planned for (distinct from start and due dates). */
@@ -46,7 +47,7 @@ export type TaskSummary = {
   clientId: string | null;
   clientName: string | null;
   createdBy: string | null;
-  /** The task's original creation time -- the priority SLA clock's anchor (see priorityTargetAnchor). Immutable: never touched by editing, reassigning, or rescheduling the task. */
+  /** When the task was created. The priority clock starts later for work planned ahead (domain.ts slaStart). */
   createdAt: string;
   updatedAt: string;
   /** Set by the database when the task becomes COMPLETED; null otherwise. */
@@ -72,7 +73,7 @@ type TaskSummaryRow = {
   id: string;
   title: string;
   status: TaskStatus;
-  priority: Priority;
+  priority: Priority | null;
   task_type: TaskType;
   start_date: string | null;
   scheduled_date: string | null;
@@ -173,7 +174,8 @@ export type TaskFilters = {
   assignedByMe?: string;
   createdBy?: string;
   status?: TaskStatus;
-  priority?: Priority;
+  /** "none": tasks without a priority (078). */
+  priority?: Priority | "none";
   /** Exclude completed and cancelled tasks. */
   openOnly?: boolean;
   search?: string;
@@ -211,7 +213,7 @@ function filteredTasks(supabase: Supabase, filters: TaskFilters, options?: { cou
   if (filters.projectIds) query = query.in("project_id", filters.projectIds);
   if (filters.createdBy) query = query.eq("created_by", filters.createdBy);
   if (filters.status) query = query.eq("status", filters.status);
-  if (filters.priority) query = query.eq("priority", filters.priority);
+  if (filters.priority) query = filters.priority === "none" ? query.is("priority", null) : query.eq("priority", filters.priority);
   if (filters.openOnly) query = query.not("status", "in", "(COMPLETED,CANCELLED)");
   if (filters.completedAfter) query = query.gte("completed_at", filters.completedAfter);
   if (filters.dateRange) {
@@ -293,7 +295,7 @@ export async function listAssignedProjectIds(workspaceId: string, userId: string
 export async function listCollaborationTasks(
   userId: string,
   myWorkspaceIds: string[],
-  filters: Pick<TaskFilters, "openOnly" | "status" | "completedAfter"> = {},
+  filters: Pick<TaskFilters, "openOnly" | "status" | "completedAfter" | "priority" | "dateRange"> = {},
 ): Promise<TaskSummary[]> {
   const projectIds = await listMyCollaborationProjectIds(userId);
   if (!projectIds.length) return [];
@@ -452,13 +454,13 @@ export const getTask = cache(async (taskId: string, session: Session): Promise<T
  * only need permissions (workflow page, approveTask) skip it entirely. Hidden
  * ancestors (RLS) simply end the chain.
  */
-export const getTaskAncestors = cache(async (parentId: string | null): Promise<{ id: string; title: string }[]> => {
+export const getTaskAncestors = cache(async (parentId: string | null): Promise<{ id: string; title: string; status: TaskStatus }[]> => {
   const supabase = await createClient();
-  const chain: { id: string; title: string }[] = [];
+  const chain: { id: string; title: string; status: TaskStatus }[] = [];
   for (let depth = 0; parentId && depth < 20; depth++) {
-    const { data: parent } = await supabase.from("tasks").select("id, title, parent_task_id").eq("id", parentId).maybeSingle();
+    const { data: parent } = await supabase.from("tasks").select("id, title, status, parent_task_id").eq("id", parentId).maybeSingle();
     if (!parent) break;
-    chain.unshift({ id: parent.id, title: parent.title });
+    chain.unshift({ id: parent.id, title: parent.title, status: parent.status });
     parentId = parent.parent_task_id;
   }
   return chain;
@@ -586,40 +588,27 @@ export function assignedAtOf(t: Pick<TaskSummary, "assignees">): string | null {
   return t.assignees.reduce<string | null>((min, a) => (!min || a.assignedAt < min ? a.assignedAt : min), null);
 }
 
-/**
- * The instant the priority SLA clock starts from: the task's original
- * created_at timestamp, exclusively. Deliberately never the scheduled start
- * date, the assignment time, or anything else that can change later --
- * created_at never changes, so this is the one anchor that's guaranteed
- * stable no matter how many times the task is rescheduled, reassigned or
- * edited.
- */
-export function priorityTargetAnchor(t: Pick<TaskSummary, "createdAt">): string {
-  return t.createdAt;
-}
+type SlaTask = Pick<TaskSummary, "priority" | "status" | "createdAt" | "scheduledDate" | "scheduledTime">;
 
-/** Priority target for a task and whether it has passed (open tasks only). */
-export function priorityTargetInfo(t: Pick<TaskSummary, "priority" | "status" | "createdAt">) {
-  const target = priorityTarget(priorityTargetAnchor(t), t.priority);
+/**
+ * Priority target of a task: when its clock starts (the scheduled date, see
+ * domain.ts slaStart), the target, whether it has passed (open tasks only) and
+ * whether the clock is still to start. No priority: no target.
+ */
+export function priorityTargetInfo(t: SlaTask, now = Date.now()) {
+  const start = slaStart(t);
+  const target = priorityTarget(start, t.priority);
   const open = t.status !== "COMPLETED" && t.status !== "CANCELLED";
-  return { target, missed: Boolean(target) && open && target!.getTime() < Date.now() };
+  return { start, target, open, missed: target !== null && open && target.getTime() < now, notStarted: open && start.getTime() > now };
 }
 
 export function taskFlags(t: TaskSummary, today = todayISO()) {
   const flags = taskFlagsPure(t, today);
-  // Priority target: original created_at + P1 2h / P2 6h / P3 48h / P4 120h.
-  // Never the scheduled start date or assignment time -- created_at is the
-  // one timestamp that can't change out from under the SLA clock. Shown
-  // alongside — never instead of — the manually set due date.
-  if (t.status !== "COMPLETED" && t.status !== "CANCELLED") {
-    const target = priorityTarget(priorityTargetAnchor(t), t.priority);
-    if (target) {
-      flags.push(
-        target.getTime() < Date.now()
-          ? { label: "Target missed", tone: "red" }
-          : { label: `Target ${formatDateTime(target.toISOString())}`, tone: "blue" },
-      );
-    }
+  // Shown alongside, never instead of, the due date. Work planned for a later
+  // day shows no target yet: its clock has not started.
+  const { target, open, missed, notStarted } = priorityTargetInfo(t);
+  if (target && open && !notStarted) {
+    flags.push(missed ? { label: "Target missed", tone: "red" } : { label: `Target ${formatDateTime(target.toISOString())}`, tone: "blue" });
   }
   return flags;
 }

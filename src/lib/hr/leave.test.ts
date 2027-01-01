@@ -35,8 +35,8 @@ describe("dates", () => {
     assert.equal(isIsoDate("2027-1-5"), false);
   });
   it("formats ranges", () => {
-    assert.equal(formatDateRange("2027-01-04", "2027-01-04"), "4 Jan 2027");
-    assert.equal(formatDateRange("2027-01-04", "2027-01-08"), "4 Jan – 8 Jan 2027");
+    assert.equal(formatDateRange("2027-01-04", "2027-01-04"), "Jan 4, 2027");
+    assert.equal(formatDateRange("2027-01-04", "2027-01-08"), "Jan 4 – Jan 8, 2027");
   });
 });
 

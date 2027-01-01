@@ -12,13 +12,10 @@ import { Label } from "@/components/ui/label";
 import { NativeSelect } from "@/components/ui/native-select";
 import { Textarea } from "@/components/ui/textarea";
 import { createWorkItem } from "@/lib/actions/workflow";
-import { PlatformLabel } from "./platform-icon";
-import { PRIORITIES, PRIORITY_LABELS, type Priority } from "@/lib/domain";
+import { PRIORITIES, PRIORITY_LABELS, fromDateTimeInput, type Priority } from "@/lib/domain";
 import {
   DEPARTMENT_FOR_WORKFLOW,
-  DESTINATIONS,
-  DESTINATION_LABELS,
-  STAGE_KINDS,
+  NEW_STAGE_KINDS,
   STAGE_LABELS,
   STAGE_TEMPLATES,
   WORKFLOW_LABELS,
@@ -28,13 +25,14 @@ import {
   type WorkflowType,
 } from "@/lib/workflow";
 
-/** One shared workflow: a Writing, a Creative and a Posting stage (owners chosen per stage). */
+import { PlatformPicker } from "./platform-picker";
+
+/** The production stages offered: Writing, then Creative (each with one owner). Publishing has its own section. */
 function sharedStages(type: WorkflowType): StageDraft[] {
   const title = (kind: StageKind, fallback: string) => STAGE_TEMPLATES[type].find((s) => s.kind === kind)?.title ?? fallback;
   return [
     { kind: "WRITING", title: title("WRITING", "Writing"), assigneeId: "", dueDate: "" },
     { kind: "CREATIVE", title: title("CREATIVE", "Creative"), assigneeId: "", dueDate: "" },
-    { kind: "PUBLISHING", title: "Posting", assigneeId: "", dueDate: "", scheduledAt: "", platforms: ["INSTAGRAM", "FACEBOOK"] },
   ];
 }
 
@@ -42,19 +40,9 @@ export type MemberOption = { userId: string; name: string; departmentId: string 
 export type ProjectOption = { id: string; name: string; clientName: string | null; workspaceId: string; workspaceName: string };
 export type DepartmentOption = { id: string; code: "NEWS" | "CREATIVE" | "DIGITAL"; name: string };
 
-type StageDraft = { kind: StageKind; title: string; assigneeId: string; dueDate: string; scheduledAt?: string; platforms?: Destination[] };
-type PubDraft = { enabled: boolean; assigneeId: string; scheduledAt: string };
+type StageDraft = { kind: StageKind; title: string; assigneeId: string; dueDate: string };
 
-const emptyPubs = (): Record<Destination, PubDraft> => ({
-  WEBSITE: { enabled: true, assigneeId: "", scheduledAt: "" },
-  INSTAGRAM: { enabled: true, assigneeId: "", scheduledAt: "" },
-  FACEBOOK: { enabled: false, assigneeId: "", scheduledAt: "" },
-  YOUTUBE: { enabled: false, assigneeId: "", scheduledAt: "" },
-  LINKEDIN: { enabled: false, assigneeId: "", scheduledAt: "" },
-  TWITTER: { enabled: false, assigneeId: "", scheduledAt: "" },
-});
-
-/** One form: item + parallel stages + publishing plan, saved in one transaction. */
+/** One form: item + steps + publishing plan, saved in one transaction. */
 export function NewWorkItemButton({
   defaultType,
   members,
@@ -75,10 +63,12 @@ export function NewWorkItemButton({
   const [description, setDescription] = useState("");
   const [projectId, setProjectId] = useState(projects[0]?.id ?? "");
   const [ownerId, setOwnerId] = useState(currentUserId);
-  const [priority, setPriority] = useState<Priority>("MEDIUM");
+  const [priority, setPriority] = useState<Priority | null>(null);
   const [dueDate, setDueDate] = useState("");
   const [stages, setStages] = useState<StageDraft[]>(() => sharedStages(defaultType));
-  const [pubs, setPubs] = useState(emptyPubs);
+  const [platforms, setPlatforms] = useState<Destination[]>(["INSTAGRAM", "FACEBOOK"]);
+  const [publisherId, setPublisherId] = useState("");
+  const [publishAt, setPublishAt] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [addRefs, setAddRefs] = useState(true);
   const [pending, start] = useTransition();
@@ -91,7 +81,6 @@ export function NewWorkItemButton({
   function reset(next: WorkflowType) {
     setType(next);
     setStages(sharedStages(next));
-    setPubs(emptyPubs());
   }
 
   function onSubmit(e: FormEvent) {
@@ -99,16 +88,10 @@ export function NewWorkItemButton({
     setError(null);
     if (!title.trim()) return setError("Title is required.");
     if (!projectId) return setError("Choose a client project.");
-    // "Posting" rows are not production stages: they become the publishing plan
-    // (one publication per platform, same publisher and time), as before.
-    const posting = stages.filter((s) => s.kind === "PUBLISHING");
-    const production = stages.filter((s) => s.kind !== "PUBLISHING");
-    if (posting.length > 1) return setError("Add one Posting stage; choose all its platforms in it.");
-    if (posting[0] && !posting[0].platforms?.length) return setError("Choose at least one platform for Posting.");
-    if (production.some((s) => !s.title.trim() || !s.assigneeId)) return setError("Every stage needs a title and an owner.");
-    const chosen = posting[0] ? DESTINATIONS.filter((d) => posting[0].platforms!.includes(d)) : DESTINATIONS.filter((d) => pubs[d].enabled);
-    const pubOf = (d: Destination) =>
-      posting[0] ? { assigneeId: posting[0].assigneeId, scheduledAt: posting[0].scheduledAt ?? "" } : { assigneeId: pubs[d].assigneeId, scheduledAt: pubs[d].scheduledAt };
+    if (stages.some((s) => !s.title.trim() || !s.assigneeId)) return setError("Choose who does each step, or remove the step.");
+    if (!stages.length && !platforms.length) return setError("Add a step or choose at least one platform.");
+    const scheduledAt = fromDateTimeInput(publishAt);
+    if (publishAt && !scheduledAt) return setError("The publishing time is not valid.");
     start(async () => {
       const r = await createWorkItem({
         workflowType: type,
@@ -119,18 +102,17 @@ export function NewWorkItemButton({
         departmentId: departments.find((d) => d.code === DEPARTMENT_FOR_WORKFLOW[type])?.id ?? null,
         priority,
         dueDate: dueDate || null,
-        stages: production.map((s) => ({ title: s.title, kind: s.kind, assigneeId: s.assigneeId, departmentId: deptOf(s.assigneeId), dueDate: s.dueDate || null })),
-        publications: chosen.map((d) => ({
-          destination: d,
-          assigneeId: pubOf(d).assigneeId || null,
-          scheduledAt: pubOf(d).scheduledAt ? new Date(pubOf(d).scheduledAt).toISOString() : null,
-        })),
+        stages: stages.map((s) => ({ title: s.title, kind: s.kind, assigneeId: s.assigneeId, departmentId: deptOf(s.assigneeId), dueDate: s.dueDate || null })),
+        publications: platforms.map((destination) => ({ destination, assigneeId: publisherId || null, scheduledAt })),
       });
       if (!r.ok) return setError(r.error);
       toast.success("Item created");
       setOpen(false);
       setTitle("");
       setDescription("");
+      setPriority(null);
+      setDueDate("");
+      setStages(sharedStages(type));
       router.push(`/workflow/${r.data.id}${addRefs ? "?references=1" : ""}`);
     });
   }
@@ -153,7 +135,7 @@ export function NewWorkItemButton({
         <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-2xl">
           <DialogHeader>
             <DialogTitle>New workflow item</DialogTitle>
-            <DialogDescription>Writing hands off to creative, and creative to posting, as soon as each is submitted; no approval step. Each stage has one accountable owner.</DialogDescription>
+            <DialogDescription>Each step moves to the next person as soon as it is submitted. Nobody has to approve it.</DialogDescription>
           </DialogHeader>
           <form onSubmit={onSubmit} className="grid gap-4" noValidate>
             {error ? <p role="alert" className="rounded-lg bg-destructive/10 px-3 py-2 text-sm text-destructive">{error}</p> : null}
@@ -187,90 +169,58 @@ export function NewWorkItemButton({
                 {people(ownerId, setOwnerId, "Coordinator")}
               </div>
               <div className="grid gap-1.5">
-                <Label htmlFor="wf-priority">Priority</Label>
-                <NativeSelect id="wf-priority" value={priority} onChange={(e) => setPriority(e.target.value as Priority)} className="h-9">
+                <Label htmlFor="wf-priority">Priority <span className="text-xs text-muted-foreground">(optional)</span></Label>
+                <NativeSelect id="wf-priority" value={priority ?? ""} onChange={(e) => setPriority((e.target.value || null) as Priority | null)} className="h-9">
+                  <option value="">No priority</option>
                   {PRIORITIES.map((p) => <option key={p} value={p}>{PRIORITY_LABELS[p]}</option>)}
                 </NativeSelect>
               </div>
               <div className="grid gap-1.5">
-                <Label htmlFor="wf-due">Due date</Label>
+                <Label htmlFor="wf-due">Due date <span className="text-xs text-muted-foreground">(optional)</span></Label>
                 <Input id="wf-due" type="date" value={dueDate} onChange={(e) => setDueDate(e.target.value)} className="h-9" />
               </div>
             </div>
 
-            <fieldset className="grid gap-2 rounded-lg border border-border/70 p-3">
-              <legend className="px-1 text-sm font-medium">Shared workflow stages: Writing → Creative → Posting</legend>
+            <fieldset className="grid gap-3 rounded-lg border border-border/70 p-3">
+              <legend className="px-1 text-sm font-medium">1. Who prepares it</legend>
               {stages.map((s, i) => {
                 const set = (p: Partial<StageDraft>) => setStages((all) => all.map((x, j) => (j === i ? { ...x, ...p } : x)));
-                const posting = s.kind === "PUBLISHING";
-                const platforms = s.platforms ?? [];
-                const all = platforms.length === DESTINATIONS.length;
                 return (
-                  <div key={i} className="grid gap-2">
-                    <div className="grid gap-2 sm:grid-cols-[8rem_1fr_1fr_8.5rem_auto] sm:items-center">
-                      <NativeSelect value={s.kind} aria-label="Stage type" className="h-9"
-                        onChange={(e) => {
-                          const kind = e.target.value as StageKind;
-                          set(kind === "PUBLISHING" ? { kind, title: "Posting", platforms: s.platforms ?? [...DESTINATIONS] } : { kind });
-                        }}>
-                        {STAGE_KINDS.filter((k) => k !== "PUBLISHING").map((k) => <option key={k} value={k}>{STAGE_LABELS[k]}</option>)}
-                        <option value="PUBLISHING">Posting</option>
-                      </NativeSelect>
-                      {posting ? (
-                        <span className="text-sm text-muted-foreground">Posting · {all ? "All platforms" : `${platforms.length} platform${platforms.length === 1 ? "" : "s"}`}</span>
-                      ) : (
-                        <Input value={s.title} aria-label="Stage title" placeholder="e.g. Poster, Reel" className="h-9" maxLength={200} onChange={(e) => set({ title: e.target.value })} />
-                      )}
-                      {people(s.assigneeId, (v) => set({ assigneeId: v }), posting ? "Posting employee" : `${STAGE_LABELS[s.kind]} employee`, posting)}
-                      {posting ? (
-                        <Input type="datetime-local" value={s.scheduledAt ?? ""} aria-label="Posting time" className="h-9" onChange={(e) => set({ scheduledAt: e.target.value })} />
-                      ) : (
-                        <Input type="date" value={s.dueDate} aria-label="Stage due date" className="h-9" onChange={(e) => set({ dueDate: e.target.value })} />
-                      )}
-                      <Button type="button" variant="ghost" size="sm" aria-label="Remove stage" onClick={() => setStages((rows) => rows.filter((_, j) => j !== i))}>
-                        <Trash2 aria-hidden="true" />
-                      </Button>
-                    </div>
-                    {posting ? (
-                      <div className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-lg bg-surface/60 px-3 py-2 text-sm">
-                        <label className="flex items-center gap-2 font-medium">
-                          <input type="checkbox" checked={all} onChange={(e) => set({ platforms: e.target.checked ? [...DESTINATIONS] : [] })} />
-                          All platforms
-                        </label>
-                        {DESTINATIONS.map((d) => (
-                          <label key={d} className="flex items-center gap-2">
-                            <input type="checkbox" checked={platforms.includes(d)}
-                              onChange={(e) => set({ platforms: e.target.checked ? [...platforms, d] : platforms.filter((x) => x !== d) })} />
-                            <PlatformLabel destination={d} />
-                          </label>
-                        ))}
-                      </div>
-                    ) : null}
+                  <div key={i} className="grid grid-cols-2 gap-2 border-b border-border/60 pb-3 last:border-0 last:pb-0 sm:grid-cols-[7.5rem_1fr_1fr_8.5rem_auto] sm:items-center sm:border-0 sm:pb-0">
+                    <NativeSelect value={s.kind} aria-label="Step type" className="h-9" onChange={(e) => set({ kind: e.target.value as StageKind })}>
+                      {NEW_STAGE_KINDS.map((k) => <option key={k} value={k}>{STAGE_LABELS[k]}</option>)}
+                    </NativeSelect>
+                    <Input value={s.title} aria-label="Step title" placeholder="e.g. Poster, Reel" className="h-9" maxLength={200} onChange={(e) => set({ title: e.target.value })} />
+                    <div className="col-span-2 sm:col-span-1">{people(s.assigneeId, (v) => set({ assigneeId: v }), `${STAGE_LABELS[s.kind]} employee`)}</div>
+                    <Input type="date" value={s.dueDate} aria-label="Step due date (optional)" className="h-9" onChange={(e) => set({ dueDate: e.target.value })} />
+                    <Button type="button" variant="ghost" size="sm" aria-label={`Remove ${s.title || "step"}`} className="justify-self-end" onClick={() => setStages((rows) => rows.filter((_, j) => j !== i))}>
+                      <Trash2 aria-hidden="true" />
+                    </Button>
                   </div>
                 );
               })}
               <Button type="button" variant="outline" size="sm" className="w-fit"
                 onClick={() => setStages((all) => [...all, { kind: "CREATIVE", title: "", assigneeId: "", dueDate: "" }])}>
-                <Plus aria-hidden="true" /> Add stage
+                <Plus aria-hidden="true" /> Add step
               </Button>
             </fieldset>
 
-            {stages.some((s) => s.kind === "PUBLISHING") ? null : (
-            <fieldset className="grid gap-2 rounded-lg border border-border/70 p-3">
-              <legend className="px-1 text-sm font-medium">Publishing per platform (or add a Posting stage above)</legend>
-              {DESTINATIONS.map((d) => (
-                <div key={d} className="grid gap-2 sm:grid-cols-[9rem_1fr_13rem] sm:items-center">
-                  <label className="flex items-center gap-2 text-sm">
-                    <input type="checkbox" checked={pubs[d].enabled} onChange={(e) => setPubs((p) => ({ ...p, [d]: { ...p[d], enabled: e.target.checked } }))} />
-                    <PlatformLabel destination={d} />
-                  </label>
-                  {people(pubs[d].assigneeId, (v) => setPubs((p) => ({ ...p, [d]: { ...p[d], assigneeId: v } })), `${DESTINATION_LABELS[d]} publisher`, true)}
-                  <Input type="datetime-local" value={pubs[d].scheduledAt} aria-label={`${DESTINATION_LABELS[d]} scheduled time`} className="h-9"
-                    onChange={(e) => setPubs((p) => ({ ...p, [d]: { ...p[d], scheduledAt: e.target.value } }))} />
+            <fieldset className="grid gap-3 rounded-lg border border-border/70 p-3">
+              <legend className="px-1 text-sm font-medium">2. Where it is published</legend>
+              <PlatformPicker value={platforms} onChange={setPlatforms} />
+              {platforms.length ? (
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <div className="grid gap-1.5">
+                    <Label>Publisher</Label>
+                    {people(publisherId, setPublisherId, "Publisher", true)}
+                  </div>
+                  <div className="grid gap-1.5">
+                    <Label htmlFor="wf-publish-at">Publishing time <span className="text-xs text-muted-foreground">(optional)</span></Label>
+                    <Input id="wf-publish-at" type="datetime-local" value={publishAt} onChange={(e) => setPublishAt(e.target.value)} className="h-9" />
+                  </div>
                 </div>
-              ))}
+              ) : null}
             </fieldset>
-            )}
 
             <label className="flex items-center gap-2 text-sm">
               <input type="checkbox" checked={addRefs} onChange={(e) => setAddRefs(e.target.checked)} />

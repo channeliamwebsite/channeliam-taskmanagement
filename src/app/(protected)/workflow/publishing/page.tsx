@@ -1,4 +1,4 @@
-import { AlertTriangle, CalendarClock, CheckCircle2, Hourglass, Send } from "lucide-react";
+import { AlertTriangle, CheckCircle2, CircleDot, Hourglass, Send } from "lucide-react";
 import type { Metadata } from "next";
 import Link from "next/link";
 
@@ -6,7 +6,7 @@ import { EmptyState, PageHeader, Section } from "@/components/app/page-header";
 import { StatCard } from "@/components/dashboard/widgets";
 import { Badge } from "@/components/ui/badge";
 import { PlatformIcon } from "@/components/workflow/platform-icon";
-import { MarkPublishedButton } from "@/components/workflow/workflow-actions";
+import { PublishButton } from "@/components/workflow/publish-button";
 import { listPublishingQueue } from "@/lib/data/workflow";
 import { formatDateTime } from "@/lib/domain";
 import { DESTINATIONS, DESTINATION_LABELS } from "@/lib/workflow";
@@ -27,20 +27,26 @@ export default async function PublishingPage() {
     .flatMap((i) => i.publications.map((p) => ({ item: i, p, state: pubState(p) })))
     .sort((a, b) => (a.p.scheduledAt ?? "9").localeCompare(b.p.scheduledAt ?? "9"));
   const count = (label: string) => rows.filter((r) => r.state.label === label).length;
+  const late = rows.filter((r) => r.state.late).length;
+  // Everything on the same item this person can record, so one dialog covers all platforms.
+  const targetsOf = (item: (typeof items)[number]) =>
+    item.publications
+      .filter((p) => p.taskId && !p.publishedAt && ((p.taskOwnerId ?? p.assigneeId) === me || coordinator))
+      .map((p) => ({ id: p.id, destination: p.destination }));
 
   return (
     <>
-      <PageHeader title="Publishing queue" description="Website, Instagram and Facebook publishing across every client: planned, scheduled and published. The workflow completes when every required platform is published." >
+      <PageHeader title="Publishing queue" description="What is pending, in progress and published on every platform." >
         <Link href="/workflow" className="mb-2 inline-block text-xs font-medium text-muted-foreground hover:text-foreground hover:underline">← Workflow</Link>
       </PageHeader>
       <div className="mb-5 grid grid-cols-2 gap-3 md:grid-cols-4">
-        <StatCard label="Waiting for creative" value={count("Waiting for creative") + count("Planned")} icon={Hourglass} />
-        <StatCard label="Scheduled / pending" value={count("Scheduled") + count("Pending")} icon={CalendarClock} tone="violet" />
-        <StatCard label="Overdue" value={count("Overdue")} icon={AlertTriangle} tone={count("Overdue") ? "danger" : "default"} />
+        <StatCard label="Pending" value={count("Pending")} icon={Hourglass} />
+        <StatCard label="In progress" value={count("In progress")} icon={CircleDot} tone="violet" />
+        <StatCard label="Past scheduled time" value={late} icon={AlertTriangle} tone={late ? "danger" : "default"} />
         <StatCard label="Published (3 days)" value={count("Published")} icon={CheckCircle2} tone="success" />
       </div>
       {rows.length === 0 ? (
-        <EmptyState icon={Send} title="Nothing to publish" description="Publishing tasks appear here once the final design is handed off." />
+        <EmptyState icon={Send} title="Nothing to publish" description="Publishing tasks appear here as soon as the content is ready." />
       ) : (
         DESTINATIONS.map((d) => {
           const list = rows.filter((r) => r.p.destination === d);
@@ -56,16 +62,17 @@ export default async function PublishingPage() {
                         <span className="block text-xs text-muted-foreground">
                           {item.clientName ?? "Internal"} · publisher {p.taskOwnerName ?? p.assigneeName ?? item.ownerName ?? "—"}
                           {p.scheduledAt ? ` · scheduled ${formatDateTime(p.scheduledAt)}` : ""}
-                          {p.publishedAt ? ` · live ${formatDateTime(p.publishedAt)}` : ""}
+                          {p.publishedAt ? ` · published ${formatDateTime(p.publishedAt)}` : ""}
+                          {state.label === "Pending" && state.note ? ` · ${state.note}` : ""}
                         </span>
                         <span className="font-medium hover:underline">{item.title}</span>
                       </Link>
                       <span className="flex flex-wrap items-center gap-1.5">
                         <PlatformIcon destination={d} className="size-5" />
-                        <Badge variant={state.tone}>{state.label}</Badge>
+                        <Badge variant={state.tone}>{state.text}</Badge>
                         {readOnly ? null : (
                           <>
-                            {p.taskId && !p.publishedAt && (owner === me || coordinator) ? <MarkPublishedButton publicationId={p.id} destination={DESTINATION_LABELS[d]} /> : null}
+                            {p.taskId && !p.publishedAt && (owner === me || coordinator) ? <PublishButton targets={targetsOf(item)} preselected={[d]} /> : null}
                           </>
                         )}
                       </span>

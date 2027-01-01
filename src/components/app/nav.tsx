@@ -69,7 +69,7 @@ const ICONS = {
 export type NavItem = { href: string; label: string; icon: keyof typeof ICONS; badge?: number };
 export type NavSection = { title: string; items: NavItem[] };
 
-/** Links with a query string (e.g. Task Board) are active only when their params match. */
+/** Links with a query string (e.g. Team Tasks) are active only when their params match. */
 function useIsActive(sections: NavSection[]) {
   const pathname = usePathname();
   const params = useSearchParams();

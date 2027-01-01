@@ -4,6 +4,7 @@
 import ExcelJS from "exceljs";
 
 import { formatTime } from "../attendance.ts";
+import { dateOfInstant } from "../domain.ts";
 import { LEAVE_LABELS, LEAVE_STATUS_LABELS, type LeaveApplication } from "./leave.ts";
 import { REPORT_CODES, REPORT_LABELS, hours, type ReportDay, type ReportTotals } from "./report.ts";
 
@@ -137,7 +138,7 @@ export async function buildAttendanceWorkbook(input: ExportInput): Promise<Buffe
         days: a.workingDays,
         status: LEAVE_STATUS_LABELS[a.status],
         approver: a.decidedBy ? (input.names.get(a.decidedBy) ?? "Super admin") : "",
-        decidedAt: a.decidedAt ? a.decidedAt.slice(0, 10) : "",
+        decidedAt: a.decidedAt ? dateOfInstant(a.decidedAt) : "",
       });
     }
   }

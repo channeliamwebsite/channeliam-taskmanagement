@@ -125,9 +125,9 @@ function nextDay(iso: string) {
   return d.toISOString().slice(0, 10);
 }
 
-/** "3 Feb – 5 Feb 2027" (or a single date). */
+/** "Feb 3 – Feb 5, 2027" (or a single date), as dates are written everywhere in the app. */
 export function formatDateRange(start: string, end: string) {
   const f = (iso: string, withYear: boolean) =>
-    new Date(`${iso}T12:00:00Z`).toLocaleDateString("en-IN", { day: "numeric", month: "short", ...(withYear ? { year: "numeric" } : {}), timeZone: "UTC" });
+    new Date(`${iso}T12:00:00Z`).toLocaleDateString("en-US", { day: "numeric", month: "short", ...(withYear ? { year: "numeric" } : {}), timeZone: "UTC" });
   return start === end ? f(start, true) : `${f(start, false)} – ${f(end, true)}`;
 }

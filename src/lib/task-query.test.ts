@@ -148,7 +148,7 @@ describe("taskOrder (database ordering for paged lists)", () => {
     assert.deepEqual(taskOrder("due")[0], { column: "due_date", options: { ascending: true, nullsFirst: false } });
     assert.deepEqual(taskOrder("start")[0], { column: "start_date", options: { ascending: true, nullsFirst: false } });
     // Enum order is LOW < MEDIUM < HIGH < URGENT: descending = most urgent first.
-    assert.deepEqual(taskOrder("priority")[0], { column: "priority", options: { ascending: false } });
+    assert.deepEqual(taskOrder("priority")[0], { column: "priority", options: { ascending: false, nullsFirst: false } });
     for (const sort of ["updated", "due", "start", "priority"] as const) {
       assert.deepEqual(taskOrder(sort).slice(-2).map((o) => o.column), ["updated_at", "id"]);
     }

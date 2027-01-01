@@ -16,7 +16,9 @@
        objects exist; foreign keys complete; workspace timezones listed;
        snapshot of everything 078 must not change; data fingerprint.
     3. Backup: pg_dump (custom) of public, private and supabase_migrations,
-       verified with pg_restore --list. No verified backup = no migration.
+       then really restored into a throwaway Postgres on this computer
+       (verify-backup.ps1) and compared with production's tables. This takes
+       about 15 seconds. No verified backup = no migration.
     4. Applies 078 and its schema_migrations row in ONE transaction.
     5. Verifies columns, functions, privileges, trigger, snapshot and data.
     6. Runs the 078 pgTAP test, ALWAYS rolled back.
@@ -179,8 +181,29 @@ try {
   $absent = $need | Where-Object { $t = $_; -not ($list | Where-Object { $_ -match "TABLE DATA public $t " }) }
   $migData = ($list | Where-Object { $_ -match 'TABLE DATA supabase_migrations schema_migrations' }).Count
   $size = [math]::Round((Get-Item $dump).Length / 1MB, 2)
-  Log "Backup verified: $size MB, $entries entries, $tables public table-data entries, schema_migrations=$migData, missing=[$($absent -join ',')]"
+  Log "Backup contents: $size MB, $entries entries, $tables public table-data entries, schema_migrations=$migData, missing=[$($absent -join ',')]"
   if ($entries -lt 50 -or $tables -lt 10 -or $absent -or $migData -ne 1) { Stop-Run "backup looks incomplete." 3 }
+
+  # The list above is only the table of contents: prove that the backup restores.
+  $countsFile = Join-Path $env:TEMP "prod-backup-counts-$stamp.txt"
+  $out = & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot "verify-backup.ps1") -Dump $dump -CountsOut $countsFile 2>&1 | Out-String
+  $vCode = $LASTEXITCODE
+  Log "Backup restore test: $($out.Trim())"
+  if ($vCode -ne 0 -or $out -notmatch 'RESTORE OK' -or -not (Test-Path $countsFile)) { Stop-Run "the backup could not be restored in the test." 3 }
+  $inBackup = @{}; foreach ($l in (Get-Content $countsFile)) { $k, $v = $l -split '\|'; $inBackup[$k] = [int]$v }
+  Remove-Item $countsFile
+  # Every production table must be in the backup, and none may be empty there but filled in production.
+  $live = Q "select format('%I.%I', n.nspname, c.relname) || '|' || (xpath('/row/c/text()', query_to_xml(format('select count(*) as c from %I.%I', n.nspname, c.relname), false, true, '')))[1]::text from pg_class c join pg_namespace n on n.oid = c.relnamespace where c.relkind = 'r' and n.nspname in ('public', 'private', 'supabase_migrations') order by 1"
+  $gaps = @(); $moved = @(); $liveTables = @($live -split "`n" | Where-Object { $_ })
+  foreach ($l in $liveTables) {
+    $k, $v = $l.Trim() -split '\|'
+    if (-not $inBackup.ContainsKey($k)) { $gaps += "$k is not in the backup" }
+    elseif ([int]$v -gt 0 -and $inBackup[$k] -eq 0) { $gaps += "$k is empty in the backup but has $v rows" }
+    elseif ([int]$v -ne $inBackup[$k]) { $moved += "$k $($inBackup[$k])->$v" }
+  }
+  if ($gaps.Count -or $liveTables.Count -lt 10) { Stop-Run "the backup does not match production: $($gaps -join '; ')" 3 }
+  Log "Backup compared with production: $($liveTables.Count) tables; changed since the backup (live activity): $(if ($moved.Count) { $moved -join ', ' } else { 'none' })"
+  Log "Backup verified."
 
   # 4. Apply (one transaction) -------------------------------------------------
   $tmp = Join-Path $env:TEMP "prod-mig-078-$stamp.sql"

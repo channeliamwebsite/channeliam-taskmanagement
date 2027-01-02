@@ -676,6 +676,33 @@ export type Database = {
           },
         ]
       }
+      hr_cl_opening_credits: {
+        Row: {
+          created_at: string
+          credit_month: string
+          user_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          created_at?: string
+          credit_month: string
+          user_id: string
+        }
+        Update: {
+          created_at?: string
+          credit_month?: string
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "hr_cl_opening_credits_user_id_fkey"
+            columns: ["user_id"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       hr_employee_identity: {
         Row: {
           aadhaar_last4: string | null
@@ -1222,6 +1249,7 @@ export type Database = {
       hr_settings: {
         Row: {
           break_allowance_minutes: number
+          cl_credits_start_month: string
           id: boolean
           scheduled_minutes: number
           timezone: string
@@ -1232,6 +1260,7 @@ export type Database = {
         ComputedFields: never
         Insert: {
           break_allowance_minutes?: number
+          cl_credits_start_month?: string
           id?: boolean
           scheduled_minutes?: number
           timezone?: string
@@ -1241,6 +1270,7 @@ export type Database = {
         }
         Update: {
           break_allowance_minutes?: number
+          cl_credits_start_month?: string
           id?: boolean
           scheduled_minutes?: number
           timezone?: string

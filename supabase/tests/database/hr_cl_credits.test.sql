@@ -13,6 +13,9 @@ insert into auth.users (id, email, raw_user_meta_data) values
 update public.profiles set role = 'SUPER_ADMIN' where id = 'f6000000-0000-4000-8000-000000000001';
 update public.profiles set created_at = '2027-01-15 10:00+05:30' where id = 'f6000000-0000-4000-8000-000000000002';
 
+-- The fixtures need credits from before the company's start month (079, tested in cl_opening_balances).
+update public.hr_settings set cl_credits_start_month = '2026-01-01';
+
 -- ---------------------------------------------------------------------------
 -- Credit months and expiry
 -- ---------------------------------------------------------------------------

@@ -6,7 +6,7 @@ import { PageHeader, Section } from "@/components/app/page-header";
 import { EmployeeIdForm, HrProfileForm, IdentityForm } from "@/components/hr/profile-forms";
 import { ProfileView } from "@/components/hr/profile-view";
 import { DayTable, LeaveHistoryTable, TotalsGrid } from "@/components/hr/report-views";
-import { ROUTE_ROLES } from "@/lib/auth/roles";
+import { ROLE_LABELS, ROUTE_ROLES, isEmployeeRole } from "@/lib/auth/roles";
 import { addMonths, formatMonth } from "@/lib/attendance";
 import { BUSINESS_TIMEZONE, todayISO } from "@/lib/domain";
 import { buildMonthReport, parseReportMonth } from "@/lib/data/hr-month";
@@ -43,8 +43,34 @@ export default async function EmployeeDetailPage({ params, searchParams }: PageP
     listHybridRemoteDays(userId),
     getWorkPolicy(),
   ]);
-  if (!profile || !admin) notFound();
+  if (!admin) notFound();
   const isSelf = userId === session.user.id;
+  // Super Admin and Developer accounts are not employees (081): account settings only.
+  if (!isEmployeeRole(admin.member.role)) {
+    return (
+      <>
+        <PageHeader
+          title={admin.member.name}
+          description={`${ROLE_LABELS[admin.member.role]} · administrative account, not an employee`}
+          actions={<Link href="/settings" className="text-sm underline-offset-4 hover:underline">← Settings</Link>}
+        />
+        <div className="grid max-w-3xl gap-4">
+          <Section title="Role and details">
+            <EmploymentForm member={admin.member} isSelf={isSelf} managers={admin.managers} departments={admin.departments} />
+          </Section>
+          <Section title="Account">
+            <AccountPanel
+              workspaceId={admin.memberWorkspaceId}
+              member={admin.member}
+              isSelf={isSelf}
+              workspaces={admin.member.role === "DEVELOPER" ? [] : admin.workspaces}
+            />
+          </Section>
+        </div>
+      </>
+    );
+  }
+  if (!profile) notFound();
   const mine = report.reports[0];
   const link = (m: string) => `/hr/employees/${userId}?month=${m}`;
 
@@ -68,17 +94,13 @@ export default async function EmployeeDetailPage({ params, searchParams }: PageP
             <EmploymentForm member={admin.member} isSelf={isSelf} managers={admin.managers} departments={admin.departments} />
           </Section>
           <Section title="Work arrangement" description="Where this employee may check in once geofencing is switched on.">
-            {admin.member.role === "SUPER_ADMIN" ? (
-              <p className="text-sm text-muted-foreground">Super admins oversee attendance and do not check in, so they have no work arrangement.</p>
-            ) : (
-              <WorkArrangementForm
-                userId={userId}
-                history={arrangements}
-                today={todayISO(new Date(), BUSINESS_TIMEZONE)}
-                remoteDays={remoteDays}
-                weeklyOffDays={policy.weeklyOffDays}
-              />
-            )}
+            <WorkArrangementForm
+              userId={userId}
+              history={arrangements}
+              today={todayISO(new Date(), BUSINESS_TIMEZONE)}
+              remoteDays={remoteDays}
+              weeklyOffDays={policy.weeklyOffDays}
+            />
           </Section>
           <Section title="Employee ID">
             <EmployeeIdForm userId={userId} employeeCode={profile.employee.employeeCode} />

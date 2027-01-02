@@ -1,6 +1,7 @@
 import Link from "next/link";
 
 import { CheckInCard } from "@/components/attendance/check-in-card";
+import { isEmployeeRole } from "@/lib/auth/roles";
 import type { Session } from "@/lib/auth/dal";
 import { loadTodayAttendance } from "@/lib/data/attendance-today";
 import type { Workspace } from "@/lib/data/workspace";
@@ -18,7 +19,7 @@ const header = (title: string) => (
  */
 export async function TodayAttendance({ session, workspace }: { session: Session; workspace: Workspace }) {
   // Super Admins do not check in (071); their dashboard already has the company attendance card.
-  if (session.profile.role === "SUPER_ADMIN") return null;
+  if (!isEmployeeRole(session.profile.role)) return null;
   const t = await loadTodayAttendance(session.user.id, workspace);
   if (!t || !t.requirement.canCheckIn) return null;
   return (

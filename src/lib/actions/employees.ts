@@ -62,15 +62,15 @@ export async function createEmployee(request: AddEmployeeRequest): Promise<Actio
       .eq("user_id", input.managerId)
       .maybeSingle();
     if (!manager) {
-      // Super Admin is company-wide (no membership): accept an active one.
-      const { data: superAdmin } = await actor.supabase
-        .from("profiles")
-        .select("id")
-        .eq("id", input.managerId)
-        .eq("role", "SUPER_ADMIN")
-        .eq("is_active", true)
-        .maybeSingle();
-      if (!superAdmin) return fail("The reporting manager must be an active Super Admin or a member of this workspace.");
+      // Company-wide managers (listCompanyManagers): an active Super Admin, or
+      // someone who already is a reporting manager.
+      const [{ data: person }, { count: reports }] = await Promise.all([
+        actor.supabase.from("profiles").select("role").eq("id", input.managerId).eq("is_active", true).maybeSingle(),
+        actor.supabase.from("profiles").select("id", { count: "exact", head: true }).eq("manager_id", input.managerId),
+      ]);
+      if (!person || person.role === "DEVELOPER" || (person.role !== "SUPER_ADMIN" && !reports)) {
+        return fail("The reporting manager must be an active Super Admin, a current reporting manager or a member of this workspace.");
+      }
     }
   }
 

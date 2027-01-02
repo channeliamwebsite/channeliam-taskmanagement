@@ -11,6 +11,7 @@ export const ROLES = {
   OPERATIONAL_MANAGER: "OPERATIONAL_MANAGER",
   ADMIN: "ADMIN",
   INDIVIDUAL: "INDIVIDUAL",
+  DEVELOPER: "DEVELOPER",
 } as const satisfies Record<UserRole, UserRole>;
 
 export const ROLE_LABELS: Record<UserRole, string> = {
@@ -18,12 +19,34 @@ export const ROLE_LABELS: Record<UserRole, string> = {
   OPERATIONAL_MANAGER: "Operational Manager",
   ADMIN: "Admin",
   INDIVIDUAL: "Individual",
+  DEVELOPER: "Developer",
 };
+
+/**
+ * Accounts of people the company employs: attendance, leave, tasks, reports and
+ * every employee list. SUPER_ADMIN and DEVELOPER are administrative accounts
+ * (081, private.is_employee); never write this as "not a super admin".
+ */
+export const EMPLOYEE_ROLES: readonly UserRole[] = ["INDIVIDUAL", "ADMIN", "OPERATIONAL_MANAGER"];
+
+export function isEmployeeRole(role: UserRole) {
+  return EMPLOYEE_ROLES.includes(role);
+}
+
+/** Everyone who uses the work pages. Developers only have /developer. */
+export const WORK_ROLES: readonly UserRole[] = [...EMPLOYEE_ROLES, "SUPER_ADMIN"];
+
+/** Where a role lands after signing in, and when it opens a page it may not see. */
+export function homeRoute(role: UserRole) {
+  return role === "DEVELOPER" ? "/developer" : role === "SUPER_ADMIN" ? "/dashboard" : "/my-day";
+}
 
 // Operational Manager sits above Individual but is intentionally NOT >= Admin:
 // it has company-wide task powers, not Admin's organisation-structure/team
 // administration. Code that needs the latter checks the role directly.
 const ROLE_RANK: Record<UserRole, number> = {
+  // Not part of the ladder: diagnostics only, no work or people rights.
+  DEVELOPER: 0,
   INDIVIDUAL: 1,
   OPERATIONAL_MANAGER: 2,
   ADMIN: 3,
@@ -57,6 +80,7 @@ export function getPermissions(role: UserRole) {
   const isSuperAdmin = role === "SUPER_ADMIN";
   const isAdmin = role === "ADMIN";
   const isOperationalManager = role === "OPERATIONAL_MANAGER";
+  const isEmployee = isEmployeeRole(role);
   const managesWork = isAdmin || isOperationalManager;
 
   return {
@@ -65,7 +89,7 @@ export function getPermissions(role: UserRole) {
     viewAllReports: isSuperAdmin,
     viewOrganizationActivity: isSuperAdmin,
     createWorkspaces: isSuperAdmin,
-    createTasks: !isSuperAdmin,
+    createTasks: isEmployee,
     assignTasks: managesWork,
     // /team (employee administration) stays Admin+Super Admin only --
     // organisation-structure rights Operational Manager is deliberately
@@ -81,12 +105,12 @@ export function getPermissions(role: UserRole) {
     // `can_create_projects` flag, which the database enforces. Operational
     // Manager's project creation is unrestricted at the database layer.
     createProjects: managesWork,
-    updateTaskStatus: !isSuperAdmin,
-    comment: true,
-    uploadAttachments: true,
-    trackTime: !isSuperAdmin,
+    updateTaskStatus: isEmployee,
+    comment: isEmployee || isSuperAdmin,
+    uploadAttachments: isEmployee || isSuperAdmin,
+    trackTime: isEmployee,
     // Super admins monitor and compare reports; they do not submit their own.
-    submitDailyReports: !isSuperAdmin,
+    submitDailyReports: isEmployee,
   } as const;
 }
 
@@ -147,10 +171,14 @@ export function mayCreateClients(
 export type Permission = keyof Permissions;
 
 /**
- * Minimum role per protected area. Routes not listed are open to every
- * signed-in, active user. Enforced in server components via `requireRole`.
+ * Roles per protected area. Routes not listed are open to every active
+ * WORK_ROLES user (getPageContext), so never to a Developer. Enforced in server components via `requireRole`.
  */
 export const ROUTE_ROLES: Record<string, readonly UserRole[]> = {
+  // Technical diagnostics (081). Super admins may look too.
+  "/developer": ["DEVELOPER", "SUPER_ADMIN"],
+  // Own attendance, leave and HR profile: employees only (081).
+  "/attendance": EMPLOYEE_ROLES,
   "/team": ["SUPER_ADMIN", "ADMIN"],
   // Team Today (048/this change): company-wide for Super Admin and
   // Operational Manager, and Admin's own-team view; /team itself (employee

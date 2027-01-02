@@ -15,6 +15,8 @@ export async function GET(request: NextRequest) {
   if (!user || !profile) return new Response("Sign in to download reports.", { status: 401 });
   if (!profile.isActive) return new Response("This account is deactivated.", { status: 403 });
 
+  if (profile.role === "DEVELOPER") return new Response("Not permitted.", { status: 403 });
+
   const sp = request.nextUrl.searchParams;
   const scope = resolveReportScope(
     { userId: user.id, role: profile.role },

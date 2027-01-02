@@ -1,7 +1,7 @@
 import "server-only";
 
 import type { Session } from "@/lib/auth/dal";
-import { ROLE_LABELS } from "@/lib/auth/roles";
+import { ROLE_LABELS, isEmployeeRole } from "@/lib/auth/roles";
 import { displayName } from "@/lib/domain";
 import { createClient } from "@/lib/supabase/server";
 import { uniqueById } from "@/lib/task-query";
@@ -65,7 +65,7 @@ export async function loadTeamToday(session: Session, workspace: Workspace) {
   // across workspaces, so merging per-workspace lists adds no new collision.
   const tasks = uniqueById([...openTasks, ...recentlyCompleted]);
 
-  const active = members.filter((m) => m.isActive);
+  const active = members.filter((m) => m.isActive && isEmployeeRole(m.role));
   const visibleAssignees = new Set(tasks.flatMap((t) => t.assignees.map((a) => a.userId)));
   // Admins: themselves, their direct reports, and anyone on work they can see.
   const employees = active.filter(

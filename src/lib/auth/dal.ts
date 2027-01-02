@@ -5,8 +5,8 @@ import { cache } from "react";
 
 import { createClient } from "@/lib/supabase/server";
 
-import { getPermissions, hasRole, type Permissions, type UserRole } from "./roles";
-import { DEFAULT_AUTHENTICATED_ROUTE, LOGIN_ROUTE } from "./routes";
+import { getPermissions, hasRole, homeRoute, type Permissions, type UserRole } from "./roles";
+import { LOGIN_ROUTE } from "./routes";
 
 export type CurrentUser = {
   id: string;
@@ -117,13 +117,13 @@ export async function requireSession(): Promise<Session> {
 }
 
 /**
- * Requires one of the given roles. Users without it are sent to the default
- * authenticated route rather than shown a broken page.
+ * Requires one of the given roles. Users without it are sent to their
+ * own home page rather than shown a broken page.
  */
 export async function requireRole(allowed: readonly UserRole[]): Promise<Session> {
   const session = await requireSession();
   if (!hasRole(session.profile.role, allowed)) {
-    redirect(DEFAULT_AUTHENTICATED_ROUTE);
+    redirect(homeRoute(session.profile.role));
   }
   return session;
 }

@@ -7,5 +7,5 @@ import "server-only";
  */
 export function loadError(what: string, cause: { code?: string | null; message?: string | null } | null | undefined): Error {
   console.error(`[data] ${what}:`, cause?.code ?? "no-code", cause?.message ?? "no message");
-  return new Error(what);
+  return new Error(what, cause?.code ? { cause: { code: cause.code } } : undefined);
 }

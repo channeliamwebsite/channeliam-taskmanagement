@@ -27,6 +27,8 @@ export async function getActor(): Promise<
   if (!user) return fail("Your session has expired. Please sign in again.");
   const profile = await getCurrentProfile();
   if (!profile || !profile.isActive) return fail("Your account is not active.");
+  // Developers only look: no action in the app is theirs to run (081).
+  if (profile.role === "DEVELOPER") return fail("Developer accounts are read-only.");
   return { ok: true, userId: user.id, profile, supabase: await createClient() };
 }
 
@@ -38,6 +40,9 @@ const SAFE_DB_MESSAGES = [
   "Assignees without manage rights may only update status and progress",
   "Project owner must be an active member",
   "Only a super admin can change",
+  "Super Admin and Developer accounts are not employees",
+  "Developer accounts cannot be added to a workspace or project",
+  "workspace and project access before making it a Developer",
   "Super admins cannot change their own role",
   "At least one active super admin must remain",
   "You can only add subtasks to tasks you manage",

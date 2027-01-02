@@ -117,13 +117,9 @@ select is((select format('%s|%s', approved, pending) from public.hr_leave_balanc
   '3|0', 'approved CL uses the balance');
 select is((select approved from public.hr_leave_balance('f5000000-0000-4000-8000-000000000004', 2027) where leave_type = 'LWP'), 0, 'a rejected LWP counts for nothing');
 
--- A super admin never decides their own application.
-select lives_ok($$ select public.hr_apply_leave('WFH', '2027-03-02', '2027-03-02', 'Plumber visit') $$, 'sa applies for WFH');
-select throws_ok($$ select public.hr_decide_leave((select id from public.hr_leave_applications where user_id = 'f5000000-0000-4000-8000-000000000001'), true) $$,
-  '42501', 'You cannot approve or reject your own leave application.', 'sa cannot approve their own application');
+-- Super admins are not employees (081); deciding one's own application is covered in account_types.
+select throws_matching($$ select public.hr_apply_leave('WFH', '2027-03-02', '2027-03-02', 'Plumber visit') $$, 'not employees', 'sa cannot apply for leave');
 set local request.jwt.claims to '{"sub":"f5000000-0000-4000-8000-000000000002","role":"authenticated"}';
-select lives_ok($$ select public.hr_decide_leave((select id from public.hr_leave_applications where user_id = 'f5000000-0000-4000-8000-000000000001'), true) $$,
-  'another super admin can');
 
 -- ---------------------------------------------------------------------------
 -- Recording leave on an employee's behalf (hr_record_leave, 052): inserted

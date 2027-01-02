@@ -2,6 +2,7 @@ import "server-only";
 
 import type { AttendanceBreak, AttendanceSession, WorkPolicy } from "@/lib/attendance";
 import { approvedLeaveByDate, holidaysByDate, type LeaveApplication, type LeaveType } from "@/lib/hr/leave";
+import { EMPLOYEE_ROLES, type UserRole } from "@/lib/auth/roles";
 import { createClient } from "@/lib/supabase/server";
 
 import { getWorkPolicy } from "./attendance";
@@ -21,7 +22,7 @@ export type Employee = {
   department: string | null;
   designation: string | null;
   managerId: string | null;
-  role: "SUPER_ADMIN" | "OPERATIONAL_MANAGER" | "ADMIN" | "INDIVIDUAL";
+  role: UserRole;
   isActive: boolean;
   joiningDate: string | null;
   createdAt: string;
@@ -31,9 +32,10 @@ export type Employee = {
 
 const PROFILE_COLUMNS = "id, full_name, email, team, job_title, manager_id, role, is_active, created_at";
 
+/** Employees only: Super Admin and Developer accounts are never listed, even with an HR record. */
 export async function listEmployees(opts: { userIds?: string[]; includeInactive?: boolean } = {}): Promise<Employee[]> {
   const supabase = await createClient();
-  let query = supabase.from("profiles").select(PROFILE_COLUMNS).order("full_name");
+  let query = supabase.from("profiles").select(PROFILE_COLUMNS).in("role", EMPLOYEE_ROLES).order("full_name");
   if (!opts.includeInactive) query = query.eq("is_active", true);
   if (opts.userIds) query = query.in("id", opts.userIds.length ? opts.userIds : ["00000000-0000-0000-0000-000000000000"]);
   const [{ data: people, error }, { data: hr, error: hrError }] = await Promise.all([

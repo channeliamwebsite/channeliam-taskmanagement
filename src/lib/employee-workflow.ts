@@ -4,7 +4,7 @@
 // RLS-scoped client for the membership and profile, so the database checks
 // every write.
 
-import { ROLES, isRole, type UserRole } from "./auth/roles.ts";
+import { ROLES, isEmployeeRole, isRole, type UserRole } from "./auth/roles.ts";
 
 export const EMPLOYEE_EMAIL_MAX = 254;
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -112,8 +112,13 @@ export async function addEmployee(
   const done = [delivery === "email" ? "Account created and invitation email sent" : "Account created with an invite link"];
   // Super Admin is a company-wide role (access to every workspace without
   // membership, migration 025): only Admins and Individuals join the workspace.
-  if (input.role === "SUPER_ADMIN") {
-    done.push("Company-wide access as Super Admin (no workspace membership)");
+  // Developers never do (081): diagnostics only.
+  if (!isEmployeeRole(input.role)) {
+    done.push(
+      input.role === "DEVELOPER"
+        ? "Diagnostics access as Developer (no workspace membership)"
+        : "Company-wide access as Super Admin (no workspace membership)",
+    );
   } else {
     const membershipError = await deps.addMembership(userId);
     if (membershipError) return { status: "partial", userId, done, failed: `Workspace access: ${membershipError}`, link };

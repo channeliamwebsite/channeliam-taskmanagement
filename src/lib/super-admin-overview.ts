@@ -1,7 +1,7 @@
 // Company-wide figures for the super admin dashboard (pure, unit-tested).
 // Everything is derived from loaded rows; nothing is estimated.
 
-import type { UserRole } from "./auth/roles.ts";
+import { isEmployeeRole, type UserRole } from "./auth/roles.ts";
 import { isOverdue, todayISO, type TaskStatus } from "./domain.ts";
 import { isCompletedOn, isInTodaysWorkload } from "./scheduling.ts";
 
@@ -54,7 +54,7 @@ export function employeeCounts(members: readonly { role: UserRole; isActive: boo
   return {
     admins: active.filter((m) => m.role === "ADMIN").length,
     individuals: active.filter((m) => m.role === "INDIVIDUAL").length,
-    inactive: members.filter((m) => !m.isActive && m.role !== "SUPER_ADMIN").length,
+    inactive: members.filter((m) => !m.isActive && isEmployeeRole(m.role)).length,
   };
 }
 
@@ -97,7 +97,7 @@ export function employeePerformance(
     for (const a of t.assignees) byUser.set(a.userId, [...(byUser.get(a.userId) ?? []), t]);
   }
   return members
-    .filter((m) => m.isActive && m.role !== "SUPER_ADMIN")
+    .filter((m) => m.isActive && isEmployeeRole(m.role))
     .map((m) => {
       const c = statusCounts(byUser.get(m.userId) ?? [], today);
       return {
@@ -122,7 +122,7 @@ export function departmentProgress(
   range: DateRange | null,
   timeZone: string,
 ): DepartmentProgress[] {
-  const active = members.filter((m) => m.isActive && m.role !== "SUPER_ADMIN");
+  const active = members.filter((m) => m.isActive && isEmployeeRole(m.role));
   const deptOf = new Map(active.map((m) => [m.userId, m.team?.trim() || "No department"]));
   const groups = new Map<string, { employees: number; tasks: Map<string, OverviewTask> }>();
   for (const m of active) {
@@ -216,7 +216,7 @@ export function employeePerformanceFromCounts(
   const byUser = new Map(rows.map((r) => [r.userId, r]));
   const zero: StatusCounts = { total: 0, completed: 0, inProgress: 0, pending: 0, blocked: 0, overdue: 0 };
   return members
-    .filter((m) => m.isActive && m.role !== "SUPER_ADMIN")
+    .filter((m) => m.isActive && isEmployeeRole(m.role))
     .map((m) => {
       const c = byUser.get(m.userId) ?? zero;
       return {
@@ -241,7 +241,7 @@ export function departmentProgressFromCounts(
   rows: readonly DepartmentCountsRow[],
   members: readonly { userId: string; role: UserRole; isActive: boolean; team: string | null }[],
 ): DepartmentProgress[] {
-  const active = members.filter((m) => m.isActive && m.role !== "SUPER_ADMIN");
+  const active = members.filter((m) => m.isActive && isEmployeeRole(m.role));
   const byDepartment = new Map(rows.map((r) => [r.department, r]));
   const employeesByDepartment = new Map<string, number>();
   for (const m of active) {

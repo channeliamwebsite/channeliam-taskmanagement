@@ -6,6 +6,7 @@ import { Suspense } from "react";
 import { PageHeader } from "@/components/app/page-header";
 import { CalendarView } from "@/components/calendar/calendar-view";
 import { CalendarFilters } from "@/components/calendar/calendar-filters";
+import { isEmployeeRole } from "@/lib/auth/roles";
 import type { Session } from "@/lib/auth/dal";
 import { listClientOptions } from "@/lib/data/clients";
 import { listProjectOptions } from "@/lib/data/projects";
@@ -48,7 +49,7 @@ export default async function CalendarPage({ searchParams }: PageProps<"/calenda
   const view = get("view") === "week" ? "week" : get("view") === "day" ? "day" : "month";
   const anchor = DATE_RE.test(get("date") ?? "") ? get("date")! : today;
   const isAdmin = session.profile.role !== "INDIVIDUAL";
-  const hasOwnTasks = session.profile.role !== "SUPER_ADMIN";
+  const hasOwnTasks = isEmployeeRole(session.profile.role);
   const filters: CalendarFilterParams = {
     isAdmin,
     hasOwnTasks,

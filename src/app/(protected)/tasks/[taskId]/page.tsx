@@ -13,6 +13,7 @@ import { TaskList } from "@/components/tasks/task-list";
 import { TaskStatusSelect } from "@/components/tasks/task-status-select";
 import { AttachmentGrid, SubmissionTimeline } from "@/components/workflow/verification-attachments";
 import { StageOwnerActions } from "@/components/workflow/workflow-actions";
+import { isEmployeeRole } from "@/lib/auth/roles";
 import { loadWorkflowAttachments } from "@/lib/data/verification";
 import { getParentCandidates, getTask, getTaskAncestors, getTaskComments, toTaskRows, assignedAtOf, priorityTargetInfo } from "@/lib/data/tasks";
 import { getWorkspaceMembers } from "@/lib/data/workspace";
@@ -184,7 +185,7 @@ export default async function TaskPage({ params }: PageProps<"/tasks/[taskId]">)
                 title="Submissions"
                 action={
                   // Publishing steps are completed with "Mark published" on the item.
-                  task.stageKind !== "PUBLISHING" && session.profile.role !== "SUPER_ADMIN" && task.assignees.some((a) => a.userId === session.user.id) ? (
+                  task.stageKind !== "PUBLISHING" && isEmployeeRole(session.profile.role) && task.assignees.some((a) => a.userId === session.user.id) ? (
                     <StageOwnerActions
                       stageId={task.id}
                       status={task.status}

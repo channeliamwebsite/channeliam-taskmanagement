@@ -5,7 +5,7 @@ import { cache } from "react";
 
 import { createClient } from "@/lib/supabase/server";
 import { getCurrentUser } from "@/lib/auth/dal";
-import { mayCreateProjects, type UserRole } from "@/lib/auth/roles";
+import { isEmployeeRole, mayCreateProjects, type UserRole } from "@/lib/auth/roles";
 import { departmentWorkspacesOf, mergeCompanyMembers } from "@/lib/company-members";
 import { BUSINESS_TIMEZONE, todayISO } from "@/lib/domain";
 import { loadError } from "./errors";
@@ -120,7 +120,8 @@ export const getCompanyWideMembers = cache(async (): Promise<CompanyMember[]> =>
   const perWorkspace = await Promise.all(
     departmentWorkspaces.map(async (w) => ({ workspaceId: w.id, members: await getWorkspaceMembers(w.id) })),
   );
-  return mergeCompanyMembers(perWorkspace);
+  // Employees only, even if an administrative account is still a member somewhere (081).
+  return mergeCompanyMembers(perWorkspace).filter((m) => isEmployeeRole(m.role));
 });
 
 /**

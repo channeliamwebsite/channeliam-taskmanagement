@@ -2,6 +2,7 @@ import { Download } from "lucide-react";
 import type { Metadata } from "next";
 import Link from "next/link";
 
+import { ROUTE_ROLES } from "@/lib/auth/roles";
 import { PageHeader, Section } from "@/components/app/page-header";
 import { DayTable, LeaveHistoryTable, TotalsGrid } from "@/components/hr/report-views";
 import { addMonths, formatMonth } from "@/lib/attendance";
@@ -13,7 +14,7 @@ import { getPageContext } from "../../_components/context";
 export const metadata: Metadata = { title: "My reports" };
 
 export default async function MyReportsPage({ searchParams }: PageProps<"/attendance/reports">) {
-  const { session } = await getPageContext();
+  const { session } = await getPageContext(ROUTE_ROLES["/attendance"]);
   const month = parseReportMonth((await searchParams).month);
   // Always the caller's own report, for every role.
   const { reports } = await buildMonthReport(month, { userId: session.user.id });

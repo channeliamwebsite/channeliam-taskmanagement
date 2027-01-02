@@ -1,4 +1,4 @@
--- Turns a super admin account into a regular employee (Individual). Run only
+-- Turns a super admin account into a workspace Admin, which is an employee role. Run only
 -- by production-081.ps1, inside its transaction and right after migration 081.
 -- Input: temp table convert_081 (email, workspace, joined). Any surprise stops
 -- and undoes everything.
@@ -16,7 +16,7 @@ begin
       select count(*), min(id::text)::uuid into v_n, v_ws from public.workspaces where lower(name) = lower(c.workspace) and not is_personal;
       if v_n <> 1 then raise exception 'Workspace "%" was not found', c.workspace; end if;
     end if;
-    update public.profiles set role = 'INDIVIDUAL' where id = v_id;
+    update public.profiles set role = 'ADMIN' where id = v_id;
     if c.workspace <> '' then
       insert into public.workspace_members (workspace_id, user_id) values (v_ws, v_id) on conflict do nothing;
     end if;

@@ -18,8 +18,8 @@ update public.profiles set role = 'DEVELOPER' where id = '0dedede0-0000-4000-800
 insert into who values ('dev', '0dedede0-0000-4000-8000-000000000001');
 insert into who select 'sa', id from public.profiles where role = 'SUPER_ADMIN' and is_active order by created_at limit 1;
 insert into who select 'emp' || row_number() over (order by p.created_at), p.id from public.profiles p
-  where p.role = 'INDIVIDUAL' and exists (select 1 from public.activity_logs l where l.target_user_id = p.id and l.action = 'EMPLOYEE_ROLE_CHANGED' and l.created_at > now() - interval '10 minutes'
-    and l.new_value ->> 'role' = 'INDIVIDUAL');
+  where p.role = 'ADMIN' and exists (select 1 from public.activity_logs l where l.target_user_id = p.id and l.action = 'EMPLOYEE_ROLE_CHANGED' and l.created_at > now() - interval '10 minutes'
+    and l.new_value ->> 'role' = 'ADMIN');
 
 create function pg_temp.act(p text) returns void language sql as $$ select set_config('test.uid', coalesce((select id::text from who where k = p), ''), true) $$;
 create function pg_temp.check(ok boolean, what text) returns void language plpgsql as $$ begin if ok is not true then raise exception 'CHECK FAILED: %', what; end if; end $$;

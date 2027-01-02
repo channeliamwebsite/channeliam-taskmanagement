@@ -1,6 +1,6 @@
 <#
   Migrations 080 + 081 (Developer role, administrative accounts are not
-  employees) and the conversion of two super admins to employees -- PRODUCTION.
+  employees) and the conversion of one super admin to employee -- PRODUCTION.
   Production Supabase project: xvendwapsifzzftukmqa.
 
   1. Rehearsal, production is only read:
@@ -11,11 +11,11 @@
   Both take a backup, restore it into a throwaway local Postgres and run exactly
   the same SQL there (a new role cannot be rehearsed in one rolled-back
   transaction). -Apply goes on to production only if that passed and the
-  confirmation phrase is typed. Asks for the accounts, so that no name or email
+  confirmation phrase is typed. Asks for the account, so that no name or email
   is in this (public) repository.
 
   Stops and undoes everything unless every row that existed before is identical
-  afterwards, except role and joining date of the two accounts.
+  afterwards, except role and joining date of that account.
   080 commits by itself first; alone it changes nothing.
   Order: this script, then the app deployment, then create the Developer account
   (Employees > Add employee > role Developer).
@@ -26,7 +26,7 @@ param([switch]$Apply, [string]$LocalDump = "", [string]$LocalAccounts = "")
 $ErrorActionPreference = "Continue"
 $Ref = "xvendwapsifzzftukmqa"
 $Phrase = "APPLY 081 TO PRODUCTION"
-$Sha = @{ "080_developer_role.sql" = "e2569a50955564178298033b3335907e688e0723c55afe674e062e6ed040e832"; "081_account_types.sql" = "e83a82ad49106b5601f30244f1370b1b90c89f8770ba09d2cafff6a753d9c9b1" }
+$Sha = @{ "080_developer_role.sql" = "e2569a50955564178298033b3335907e688e0723c55afe674e062e6ed040e832"; "081_account_types.sql" = "60a7e59a2c216364a8cdda472db8aae68efab9dbdf1b2caf999e3f6b84ecb20a" }
 $root = Resolve-Path (Join-Path $PSScriptRoot "..\..")
 $utf8 = New-Object Text.UTF8Encoding($false)
 $dir = Join-Path $env:USERPROFILE "TaskManagement-Backups\prod-081"
@@ -52,11 +52,11 @@ try {
   $rows = @()
   if ($LocalAccounts) { $lines = $LocalAccounts -split ';' }
   else {
-    Write-Host "The two super admin accounts that become employees."
-    $lines = foreach ($i in 1, 2) {
-      $e = Read-Host "Account $i - email"
-      $w = Read-Host "Account $i - workspace to add it to (blank = keep its current workspace)"
-      $d = Read-Host "Account $i - joining date YYYY-MM-DD (blank = set later under Employee Profile)"
+    Write-Host "The ONE super admin account that becomes an employee. It loses Super Admin access; all others keep it."
+    $lines = foreach ($i in , 1) {
+      $e = Read-Host "Account - email"
+      $w = Read-Host "Account - workspace to add it to (blank = keep its current workspace)"
+      $d = Read-Host "Account - joining date YYYY-MM-DD (blank = set later under Employee Profile)"
       "$e|$w|$d"
     }
   }
@@ -123,7 +123,7 @@ do `$check`$ declare x record; v_lost bigint; begin
 end `$check`$;
 select E'\nAccounts after the change:';
 select rpad(coalesce(p.full_name, ''), 26) || rpad(p.role::text, 21)
-  || rpad(case when private.is_employee(p.id) then coalesce(h.employee_code, 'NO HR RECORD') else 'not an employee' end, 17)
+  || rpad(coalesce(h.employee_code, 'NO HR RECORD'), 15)
   || rpad('CL ' || private.hr_cl_available(p.id, private.hr_today()), 6)
   || coalesce((select string_agg(w.name, ', ' order by w.name) from public.workspace_members m join public.workspaces w on w.id = m.workspace_id where m.user_id = p.id), '-')
   || case when p.is_active then '' else ' (deactivated)' end

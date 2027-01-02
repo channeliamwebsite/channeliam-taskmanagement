@@ -14,6 +14,9 @@
 --     happen only when the account was created, so a former super admin had none
 --     and was missing from every HR page.
 --
+--   * Super admins without an HR record get one, so their employee details can be
+--     saved.
+--
 -- Changes no existing row: no account, HR record or history is edited or
 -- deleted. Requires 080 to be committed first.
 
@@ -116,6 +119,21 @@ drop trigger if exists create_hr_profile_on_role_change on public.profiles;
 create trigger create_hr_profile_on_role_change after update of role on public.profiles
   for each row when (new.role not in ('SUPER_ADMIN', 'DEVELOPER') and old.role is distinct from new.role)
   execute function private.create_hr_profile();
+
+-- Super admins keep their employee details (employee ID, joining date, contact,
+-- identity) in an HR record too; it is in no list, attendance or report. Adds
+-- the records that are missing, oldest account first.
+do $$
+declare
+  p record;
+begin
+  for p in select id from public.profiles where role = 'SUPER_ADMIN' order by created_at, id loop
+    if not exists (select 1 from public.hr_employee_profiles h where h.user_id = p.id) then
+      insert into public.hr_employee_profiles (user_id) values (p.id);
+    end if;
+  end loop;
+end;
+$$;
 
 -- -----------------------------------------------------------------------------
 -- No leave balance, CL credits or report rows for administrative accounts

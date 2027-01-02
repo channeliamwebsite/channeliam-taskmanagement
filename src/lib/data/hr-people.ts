@@ -32,10 +32,14 @@ export type Employee = {
 
 const PROFILE_COLUMNS = "id, full_name, email, team, job_title, manager_id, role, is_active, created_at";
 
-/** Employees only: Super Admin and Developer accounts are never listed, even with an HR record. */
-export async function listEmployees(opts: { userIds?: string[]; includeInactive?: boolean } = {}): Promise<Employee[]> {
+/**
+ * Employees only: Super Admin and Developer accounts are never listed, even
+ * with an HR record. `anyRole` is for opening one person's own record.
+ */
+export async function listEmployees(opts: { userIds?: string[]; includeInactive?: boolean; anyRole?: boolean } = {}): Promise<Employee[]> {
   const supabase = await createClient();
-  let query = supabase.from("profiles").select(PROFILE_COLUMNS).in("role", EMPLOYEE_ROLES).order("full_name");
+  let query = supabase.from("profiles").select(PROFILE_COLUMNS).order("full_name");
+  if (!opts.anyRole) query = query.in("role", EMPLOYEE_ROLES);
   if (!opts.includeInactive) query = query.eq("is_active", true);
   if (opts.userIds) query = query.in("id", opts.userIds.length ? opts.userIds : ["00000000-0000-0000-0000-000000000000"]);
   const [{ data: people, error }, { data: hr, error: hrError }] = await Promise.all([
@@ -153,7 +157,7 @@ export type HrProfileDetail = {
 export async function getHrProfile(userId: string): Promise<HrProfileDetail | null> {
   const supabase = await createClient();
   const [employees, hrRes, idRes] = await Promise.all([
-    listEmployees({ userIds: [userId], includeInactive: true }),
+    listEmployees({ userIds: [userId], includeInactive: true, anyRole: true }),
     supabase.from("hr_employee_profiles").select("gender, date_of_birth, personal_email, phone, address, photo_path").eq("user_id", userId).maybeSingle(),
     supabase.from("hr_employee_identity").select("pan_last4, aadhaar_last4").eq("user_id", userId).maybeSingle(),
   ]);

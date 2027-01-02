@@ -37,11 +37,11 @@ create function pg_temp.workday() returns date language sql as $$
   where private.hr_working_days(d::date, d::date) = 1 order by d limit 1 $$;
 grant execute on all functions in schema pg_temp to authenticated;
 
-select pg_temp.check((select count(*) from who where k like 'emp%') = 2, 'two accounts were converted');
+select pg_temp.check((select count(*) from who where k like 'emp%') = 1, 'one account was converted');
 
 -- Converted employees: normal employee functions, no administration.
 do $$ declare e text; begin
-  foreach e in array array['emp1', 'emp2'] loop
+  foreach e in array array['emp1'] loop
     perform pg_temp.act(e);
     perform pg_temp.check(not private.is_super_admin() and not private.is_company_admin(), e || ' is not a super admin');
     perform pg_temp.check((public.attendance_check_in_requirement((select workspace_id from public.workspace_members where user_id = (select id from who where k = e) limit 1)) ->> 'can_check_in')::boolean, e || ' can check in');
@@ -57,6 +57,21 @@ select pg_temp.act('sa');
 select pg_temp.check(private.is_super_admin(), 'the super admin keeps the role');
 select public.hr_decide_leave((select a.id from public.hr_leave_applications a where a.user_id = (select id from who where k = 'emp1') and a.reason = 'Rehearsal'), true);
 select pg_temp.check((select count(*) from public.hr_leave_balance()) = 0, 'a super admin has no leave balance');
+select pg_temp.check(not exists (select 1 from public.profiles p where p.role = 'SUPER_ADMIN' and not exists (select 1 from public.hr_employee_profiles h where h.user_id = p.id and h.employee_code is not null)), 'every super admin has an employee record');
+-- Every super admin, signed in with row security: all workspaces, tasks, clients and HR records, and can save employee details.
+do $$ declare x record; v_all bigint[]; v_seen bigint[]; n bigint; q text := 'select array[(select count(*) from public.workspaces where not is_personal), (select count(*) from public.projects p join public.workspaces w on w.id = p.workspace_id and not w.is_personal), (select count(*) from public.tasks t join public.workspaces w on w.id = t.workspace_id and not w.is_personal), (select count(*) from public.clients), (select count(*) from public.profiles), (select count(*) from public.hr_employee_profiles), (select count(*) from public.attendance_sessions), (select count(*) from public.hr_leave_applications)]'; begin
+  execute q into v_all;
+  for x in select id from public.profiles where role = 'SUPER_ADMIN' and is_active loop
+    perform set_config('test.uid', x.id::text, true);
+    set local role authenticated;
+    execute q into v_seen;
+    update public.hr_employee_profiles set joining_date = '2026-01-01' where user_id = x.id; get diagnostics n = row_count;
+    reset role;
+    perform pg_temp.check(v_seen = v_all, format('a super admin sees everything (%s of %s)', v_seen, v_all));
+    perform pg_temp.check(n = 1, 'a super admin can save their own employee details');
+  end loop;
+end $$;
+select pg_temp.act('sa');
 select pg_temp.check((select count(*) from public.hr_cl_credits()) = 0, 'a super admin has no CL credits');
 select pg_temp.refused('select public.hr_apply_leave(''LWP'', pg_temp.workday(), pg_temp.workday(), ''Rehearsal'')', 'not employees', 'a super admin applying for leave');
 select pg_temp.check((select count(distinct user_id) from public.daily_report_submissions(current_date - 1, current_date) s join public.profiles p on p.id = s.user_id where p.role::text in ('SUPER_ADMIN', 'DEVELOPER')) = 0, 'administrative accounts are in no report list');

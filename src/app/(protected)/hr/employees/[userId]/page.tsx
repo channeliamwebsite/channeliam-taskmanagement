@@ -10,7 +10,7 @@ import { ROLE_LABELS, ROUTE_ROLES, isEmployeeRole } from "@/lib/auth/roles";
 import { addMonths, formatMonth } from "@/lib/attendance";
 import { BUSINESS_TIMEZONE, todayISO } from "@/lib/domain";
 import { buildMonthReport, parseReportMonth } from "@/lib/data/hr-month";
-import { getHrProfile } from "@/lib/data/hr-people";
+import { getHrProfile, type HrProfileDetail } from "@/lib/data/hr-people";
 import { getClCredits, listLeaveForUser } from "@/lib/data/hr";
 import { ClCreditsTable } from "@/components/hr/cl-credits";
 import { WorkArrangementForm } from "@/components/hr/work-arrangement-form";
@@ -24,6 +24,35 @@ import { getPageContext } from "../../../_components/context";
 export const metadata: Metadata = { title: "Employee profile" };
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** Employee ID, HR details and identity: for employees and for Super Admins, whose details are kept too. */
+function hrForms(profile: HrProfileDetail) {
+  return (
+    <>
+      <Section title="Employee ID">
+        <EmployeeIdForm userId={profile.employee.userId} employeeCode={profile.employee.employeeCode} />
+      </Section>
+      <Section title="HR details">
+        <HrProfileForm
+          userId={profile.employee.userId}
+          initial={{
+            gender: profile.gender,
+            dateOfBirth: profile.dateOfBirth,
+            personalEmail: profile.personalEmail,
+            phone: profile.phone,
+            address: profile.address,
+            joiningDate: profile.employee.joiningDate,
+            employmentStatus: profile.employee.employmentStatus ?? "ACTIVE",
+            employmentType: profile.employee.employmentType ?? "FULL_TIME",
+          }}
+        />
+      </Section>
+      <Section title="Identity">
+        <IdentityForm userId={profile.employee.userId} panLast4={profile.panLast4} aadhaarLast4={profile.aadhaarLast4} />
+      </Section>
+    </>
+  );
+}
 
 export default async function EmployeeDetailPage({ params, searchParams }: PageProps<"/hr/employees/[userId]">) {
   const { session } = await getPageContext(ROUTE_ROLES["/hr"]);
@@ -45,19 +74,27 @@ export default async function EmployeeDetailPage({ params, searchParams }: PageP
   ]);
   if (!admin) notFound();
   const isSelf = userId === session.user.id;
-  // Super Admin and Developer accounts are not employees (081): account settings only.
+  // Administrative accounts (081): no attendance, leave or work arrangement.
+  // A Super Admin's employee details are kept here; a Developer has none.
   if (!isEmployeeRole(admin.member.role)) {
+    const details = admin.member.role === "SUPER_ADMIN" ? profile : null;
     return (
       <>
         <PageHeader
           title={admin.member.name}
-          description={`${ROLE_LABELS[admin.member.role]} · administrative account, not an employee`}
+          description={`${ROLE_LABELS[admin.member.role]} · no attendance, leave or tasks`}
           actions={<Link href="/settings" className="text-sm underline-offset-4 hover:underline">← Settings</Link>}
         />
         <div className="grid max-w-3xl gap-4">
+          {details ? (
+            <Section title="Profile">
+              <ProfileView profile={details} />
+            </Section>
+          ) : null}
           <Section title="Role and details">
             <EmploymentForm member={admin.member} isSelf={isSelf} managers={admin.managers} departments={admin.departments} />
           </Section>
+          {details ? hrForms(details) : null}
           <Section title="Account">
             <AccountPanel
               workspaceId={admin.memberWorkspaceId}
@@ -102,27 +139,7 @@ export default async function EmployeeDetailPage({ params, searchParams }: PageP
               weeklyOffDays={policy.weeklyOffDays}
             />
           </Section>
-          <Section title="Employee ID">
-            <EmployeeIdForm userId={userId} employeeCode={profile.employee.employeeCode} />
-          </Section>
-          <Section title="HR details">
-            <HrProfileForm
-              userId={userId}
-              initial={{
-                gender: profile.gender,
-                dateOfBirth: profile.dateOfBirth,
-                personalEmail: profile.personalEmail,
-                phone: profile.phone,
-                address: profile.address,
-                joiningDate: profile.employee.joiningDate,
-                employmentStatus: profile.employee.employmentStatus ?? "ACTIVE",
-                employmentType: profile.employee.employmentType ?? "FULL_TIME",
-              }}
-            />
-          </Section>
-          <Section title="Identity">
-            <IdentityForm userId={userId} panLast4={profile.panLast4} aadhaarLast4={profile.aadhaarLast4} />
-          </Section>
+          {hrForms(profile)}
           <Section title="Account">
             <AccountPanel workspaceId={admin.memberWorkspaceId} member={admin.member} isSelf={isSelf} workspaces={admin.workspaces} />
           </Section>

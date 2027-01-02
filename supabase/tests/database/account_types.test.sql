@@ -26,6 +26,9 @@ update public.profiles set role = 'INDIVIDUAL' where id = '81000000-0000-4000-80
 select is((select count(*)::int from public.hr_employee_profiles where user_id = '81000000-0000-4000-8000-000000000004' and employee_code is not null), 1,
   'a super admin who becomes an employee gets an HR record with an employee ID');
 
+-- Re-running the backfill rule: a super admin keeps an HR record
+select is((select count(*)::int from public.hr_employee_profiles where user_id = '81000000-0000-4000-8000-000000000001'), 1, 'a super admin has an HR record for their details');
+
 -- Guards
 select throws_matching($$ insert into public.task_assignees (task_id, user_id) values ('83000000-0000-4000-8000-000000000001', '81000000-0000-4000-8000-000000000001') $$, 'not employees', 'a super admin cannot be given a task');
 select throws_matching($$ insert into public.task_assignees (task_id, user_id) values ('83000000-0000-4000-8000-000000000001', '81000000-0000-4000-8000-000000000002') $$, 'not employees', 'a developer cannot be given a task');

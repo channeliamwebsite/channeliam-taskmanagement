@@ -1,4 +1,4 @@
--- Turns two super admin accounts into regular employees (Individual). Run only
+-- Turns a super admin account into a regular employee (Individual). Run only
 -- by production-081.ps1, inside its transaction and right after migration 081.
 -- Input: temp table convert_081 (email, workspace, joined). Any surprise stops
 -- and undoes everything.

@@ -1,5 +1,5 @@
 -- Rollback of 081: the previous functions return and the account checks go.
--- Deletes no account, HR record or history; the error log is dropped.
+-- Deletes no account, HR record (including those 081 added) or history; the error log is dropped.
 -- Stops while any account is a Developer: deactivate or change it first.
 -- 080 stays: Postgres cannot remove an enum value, and it is unused.
 begin;

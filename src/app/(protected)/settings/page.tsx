@@ -111,7 +111,7 @@ export default async function SettingsPage() {
         ) : null}
 
         {isSuperAdmin ? (
-          <Section title="Administrative accounts" description="Super Admin and Developer accounts are not employees: no attendance, leave, tasks or reports.">
+          <Section title="Administrative accounts" description="Super Admins and Developers have no attendance, leave, tasks or reports. Open a Super Admin to keep their employee details.">
             <ul className="divide-y text-sm">
               {administrative.map((a) => (
                 <li key={a.userId} className="flex flex-wrap items-center justify-between gap-2 py-2">

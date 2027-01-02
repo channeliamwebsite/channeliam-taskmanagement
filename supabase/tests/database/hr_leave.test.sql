@@ -3,6 +3,8 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 select * from no_plan();
+-- These tests use credits from before the company's start month (079, tested in cl_opening_balances).
+update public.hr_settings set cl_credits_start_month = '2026-01-01';
 
 -- ---------------------------------------------------------------------------
 -- Fixtures (as postgres): sa and sa2 (super admins), ad (admin), iv and iv2 (individuals).

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { getPermissions, hasMinimumRole, hasRole, isRole, mayCreateClients, mayCreateProjects, mayEditProject, ROUTE_ROLES } from "./roles.ts";
+import { EMPLOYEE_ROLES, WORK_ROLES, getPermissions, hasMinimumRole, hasRole, homeRoute, isEmployeeRole, isRole, mayCreateClients, mayCreateProjects, mayEditProject, ROUTE_ROLES } from "./roles.ts";
 import { DEFAULT_AUTHENTICATED_ROUTE, authLinkRedirect, isPublicRoute, requiresAuth, safeRedirectPath } from "./routes.ts";
 import { validateLogin, validateNewPassword } from "./validation.ts";
 
@@ -174,5 +174,29 @@ describe("authLinkRedirect (Site URL fallback)", () => {
     assert.equal(authLinkRedirect("/", ""), null);
     assert.equal(authLinkRedirect("/login", "?next=%2Ftasks"), null);
     assert.equal(authLinkRedirect("/tasks", "?code=abc"), null);
+  });
+});
+
+describe("administrative accounts (081)", () => {
+  it("only Individuals, Admins and Operational Managers are employees", () => {
+    assert.deepEqual([...EMPLOYEE_ROLES].sort(), ["ADMIN", "INDIVIDUAL", "OPERATIONAL_MANAGER"]);
+    assert.equal(isEmployeeRole("SUPER_ADMIN"), false);
+    assert.equal(isEmployeeRole("DEVELOPER"), false);
+  });
+  it("gives a Developer no permission at all outside diagnostics", () => {
+    for (const [name, allowed] of Object.entries(getPermissions("DEVELOPER"))) assert.equal(allowed, false, name);
+    assert.equal(mayCreateProjects("DEVELOPER", { canCreateProjects: true, canCreateClientsProjects: true }), false);
+    assert.equal(mayCreateClients("DEVELOPER", null), false);
+    assert.equal(hasRole("DEVELOPER", WORK_ROLES), false);
+    for (const [route, roles] of Object.entries(ROUTE_ROLES)) assert.equal(hasRole("DEVELOPER", roles), route === "/developer", route);
+  });
+  it("keeps employees out of diagnostics and super admins out of attendance", () => {
+    for (const role of EMPLOYEE_ROLES) assert.equal(hasRole(role, ROUTE_ROLES["/developer"]!), false, role);
+    assert.equal(hasRole("SUPER_ADMIN", ROUTE_ROLES["/attendance"]!), false);
+  });
+  it("sends every role to a page it may open (no redirect loop)", () => {
+    assert.equal(homeRoute("DEVELOPER"), "/developer");
+    assert.equal(homeRoute("SUPER_ADMIN"), "/dashboard");
+    for (const role of EMPLOYEE_ROLES) assert.equal(homeRoute(role), "/my-day");
   });
 });

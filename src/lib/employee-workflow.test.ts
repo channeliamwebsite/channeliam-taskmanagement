@@ -53,6 +53,13 @@ describe("addEmployee", () => {
     assert.deepEqual(calls, ["find", "invite", "profile"]);
   });
 
+  it("does not add a workspace membership for a new Developer", async () => {
+    const { d, calls } = deps();
+    const r = await addEmployee(d, { ...input, role: "DEVELOPER" }, { delivery: "email" });
+    assert.equal(r.status, "created");
+    assert.deepEqual(calls, ["find", "invite", "profile"]);
+  });
+
   it("still adds the membership for new Admins and Individuals", async () => {
     for (const role of ["ADMIN", "INDIVIDUAL"] as const) {
       const { d, calls } = deps();

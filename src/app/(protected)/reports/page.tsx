@@ -8,7 +8,7 @@ import { UserAvatar } from "@/components/app/user-avatar";
 import { StatCard } from "@/components/dashboard/widgets";
 import { ReportHistoryList } from "@/components/reports/report-history-list";
 import { ReportComparison, type ComparisonRow } from "@/components/reports/report-comparison";
-import { ROLE_LABELS, type UserRole } from "@/lib/auth/roles";
+import { ROLE_LABELS, isEmployeeRole, type UserRole } from "@/lib/auth/roles";
 import { listReportSubmissions } from "@/lib/data/report-submissions";
 import { getTaskTitles, listTasks } from "@/lib/data/tasks";
 import { departmentWorkspacesOf, getCompanyWideMembers, getMyWorkspaces, getWorkspaceMembers, workspaceToday } from "@/lib/data/workspace";
@@ -210,9 +210,8 @@ export default async function ReportsPage({ searchParams }: PageProps<"/reports"
     const roleLabel = role ? ROLE_LABELS[role] : null;
     return { userId: e.userId, name, team, badge, role, roleLabel, state: e.state };
   })
-    // Super admins do not submit reports, so a company-wide viewer (who sees
-    // every role, not just Admins/Individuals) does not list them.
-    .filter((m) => !isSuperAdmin || m.role !== "SUPER_ADMIN");
+    // Administrative accounts are not employees (081). Former members have no role here.
+    .filter((m) => !m.role || isEmployeeRole(m.role));
   const departments = [...new Set(roster.map((m) => m.team).filter((t): t is string => Boolean(t)))].sort();
   // Date, department, employee and role define who is in scope (and the
   // totals); the submission filter then only narrows the list shown.

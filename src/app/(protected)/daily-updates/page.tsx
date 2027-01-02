@@ -9,7 +9,7 @@ import { DailyReportForm } from "@/components/reports/daily-report-form";
 import { MorningPlanForm } from "@/components/reports/morning-plan-form";
 import { SubmissionRegister } from "@/components/reports/submission-register";
 import { ReportComparison, type ComparisonRow } from "@/components/reports/report-comparison";
-import { ROLE_LABELS } from "@/lib/auth/roles";
+import { ROLE_LABELS, isEmployeeRole } from "@/lib/auth/roles";
 import { summarizeDay } from "@/lib/data/daily-summary";
 import { loadError } from "@/lib/data/errors";
 import { listReportSubmissions } from "@/lib/data/report-submissions";
@@ -306,7 +306,8 @@ async function SuperAdminDailyUpdates({ today, sp }: { today: string; sp: Record
       const badge = e.state === "inactive" ? "Inactive" : e.state === "removed" ? "Former member" : null;
       return { userId: e.userId, name, team, badge, role: e.member?.role ?? null, roleLabel: null, state: e.state };
     })
-    .filter((m) => m.role !== "SUPER_ADMIN");
+    // Former members have no role here and keep their history.
+    .filter((m) => !m.role || isEmployeeRole(m.role));
   const departments = [...new Set(roster.map((m) => m.team).filter((t): t is string => Boolean(t)))].sort();
 
   const scopeRows = roster

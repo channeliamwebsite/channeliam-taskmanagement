@@ -90,6 +90,43 @@ export type Database = {
           },
         ]
       }
+      app_error_log: {
+        Row: {
+          code: string
+          digest: string | null
+          hour: string
+          id: number
+          kind: string
+          last_seen_at: string
+          message: string
+          occurrences: number
+          route: string
+        }
+        ComputedFields: never
+        Insert: {
+          code?: string
+          digest?: string | null
+          hour: string
+          id?: never
+          kind: string
+          last_seen_at?: string
+          message: string
+          occurrences?: number
+          route: string
+        }
+        Update: {
+          code?: string
+          digest?: string | null
+          hour?: string
+          id?: never
+          kind?: string
+          last_seen_at?: string
+          message?: string
+          occurrences?: number
+          route?: string
+        }
+        Relationships: []
+      }
       attendance_audit_log: {
         Row: {
           action: string
@@ -2730,6 +2767,10 @@ export type Database = {
         }
         Returns: undefined
       }
+      log_app_error: {
+        Args: { p_code: string; p_digest?: string; p_kind: string; p_message: string; p_route: string }
+        Returns: undefined
+      }
       scheduled_job_health: {
         Args: never
         Returns: {
@@ -2743,6 +2784,7 @@ export type Database = {
           schedule: string
         }[]
       }
+      system_diagnostics: { Args: never; Returns: Json }
       set_client_report_delivery: {
         Args: { p_auto_delivery: boolean; p_authorize_recipient: boolean; p_client_id: string }
         Returns: undefined
@@ -2872,7 +2914,7 @@ export type Database = {
         | "MARKETING"
         | "MEETING"
         | "OTHER"
-      user_role: "SUPER_ADMIN" | "OPERATIONAL_MANAGER" | "ADMIN" | "INDIVIDUAL"
+      user_role: "SUPER_ADMIN" | "OPERATIONAL_MANAGER" | "ADMIN" | "INDIVIDUAL" | "DEVELOPER"
       workflow_stage_kind: "WRITING" | "CREATIVE" | "REVIEW" | "PUBLISHING" | "OTHER"
       workflow_type: "NONE" | "NEWS" | "CREATIVE" | "DIGITAL"
     }
@@ -3101,7 +3143,7 @@ export const Constants = {
         "MEETING",
         "OTHER",
       ],
-      user_role: ["SUPER_ADMIN", "OPERATIONAL_MANAGER", "ADMIN", "INDIVIDUAL"],
+      user_role: ["SUPER_ADMIN", "OPERATIONAL_MANAGER", "ADMIN", "INDIVIDUAL", "DEVELOPER"],
       workflow_stage_kind: ["WRITING", "CREATIVE", "REVIEW", "PUBLISHING", "OTHER"],
       workflow_type: ["NONE", "NEWS", "CREATIVE", "DIGITAL"],
     },

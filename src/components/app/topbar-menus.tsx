@@ -126,7 +126,7 @@ export function NotificationsMenu({ items, unread }: { items: NotificationItem[]
   );
 }
 
-export function UserMenu({ name, email, roleLabel, userId }: { name: string; email: string | null; roleLabel: string; userId: string }) {
+export function UserMenu({ name, email, roleLabel, userId, showSettings = true }: { name: string; email: string | null; roleLabel: string; userId: string; showSettings?: boolean }) {
   return (
     <DropdownMenu>
       <DropdownMenuTrigger
@@ -151,9 +151,11 @@ export function UserMenu({ name, email, roleLabel, userId }: { name: string; ema
         <DropdownMenuSeparator />
         <ThemeMenuItems />
         <DropdownMenuSeparator />
-        <DropdownMenuItem render={<Link href="/settings" />}>
-          <Settings aria-hidden="true" /> Settings
-        </DropdownMenuItem>
+        {showSettings ? (
+          <DropdownMenuItem render={<Link href="/settings" />}>
+            <Settings aria-hidden="true" /> Settings
+          </DropdownMenuItem>
+        ) : null}
         <DropdownMenuItem variant="destructive" onClick={() => void signOut()}>
           <LogOut aria-hidden="true" /> Sign out
         </DropdownMenuItem>

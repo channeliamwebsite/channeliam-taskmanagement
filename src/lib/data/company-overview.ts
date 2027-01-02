@@ -1,5 +1,6 @@
 import "server-only";
 
+import { isEmployeeRole } from "@/lib/auth/roles";
 import { startOfDayUtc, type WorkspaceOverview } from "@/lib/company-overview";
 import { todayISO } from "@/lib/domain";
 import { createClient } from "@/lib/supabase/server";
@@ -23,7 +24,7 @@ export async function getCompanyOverview(workspaces: Workspace[], now = new Date
   if (error) throw loadError("Failed to load the company overview", error);
   const employees = new Map<string, number>();
   for (const m of members) {
-    if (m.profile && m.profile.is_active && m.profile.role !== "SUPER_ADMIN") {
+    if (m.profile && m.profile.is_active && isEmployeeRole(m.profile.role)) {
       employees.set(m.workspace_id, (employees.get(m.workspace_id) ?? 0) + 1);
     }
   }

@@ -15,8 +15,8 @@ const LABELS: Record<string, string> = {
   "evening-report-reminders": "Evening report reminders",
 };
 
-/** Super admins: last run and failures of the scheduled jobs, with a safe "Run now". */
-export function ScheduledJobs({ jobs }: { jobs: ScheduledJob[] | null }) {
+/** Super admins: last run and failures of the scheduled jobs, with a safe "Run now". Developers see it read-only. */
+export function ScheduledJobs({ jobs, readOnly = false }: { jobs: ScheduledJob[] | null; readOnly?: boolean }) {
   const [pending, startTransition] = useTransition();
   if (jobs === null) return <p className="text-sm text-destructive">Scheduled job status could not be loaded.</p>;
   if (jobs.length === 0) {
@@ -37,7 +37,7 @@ export function ScheduledJobs({ jobs }: { jobs: ScheduledJob[] | null }) {
               </span>
               {failing && j.lastMessage ? <span className="text-xs text-muted-foreground">{j.lastMessage}</span> : null}
             </div>
-            <Button
+            {readOnly ? null : <Button
               size="sm"
               variant="outline"
               disabled={pending}
@@ -50,7 +50,7 @@ export function ScheduledJobs({ jobs }: { jobs: ScheduledJob[] | null }) {
               }
             >
               Run now
-            </Button>
+            </Button>}
           </li>
         );
       })}

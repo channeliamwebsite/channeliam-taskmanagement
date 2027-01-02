@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 
+import { ROUTE_ROLES } from "@/lib/auth/roles";
 import { PageHeader, Section } from "@/components/app/page-header";
 import { LeaveApplyForm, MyLeaveTable } from "@/components/hr/leave-components";
 import { ClCreditsTable } from "@/components/hr/cl-credits";
@@ -13,7 +14,7 @@ import { getPageContext } from "../../_components/context";
 export const metadata: Metadata = { title: "Leave applications" };
 
 export default async function MyLeavePage() {
-  const { session } = await getPageContext();
+  const { session } = await getPageContext(ROUTE_ROLES["/attendance"]);
   const today = todayISO(new Date(), BUSINESS_TIMEZONE);
   const year = Number(today.slice(0, 4));
   const [balance, applications, credits] = await Promise.all([

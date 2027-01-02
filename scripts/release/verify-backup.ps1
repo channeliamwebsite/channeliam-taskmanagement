@@ -22,9 +22,11 @@
   privileges, so this does not prove that a whole project can be rebuilt from it.
 
   -CountsOut <file>  writes "schema.table|rows" for every table in the backup.
+  -RunSql <files>    then runs these psql scripts, in order, on the restored copy
+                     and prints their output (rehearses a migration on real data).
   Exit code: 0 = restored completely, 1 = not proven.
 #>
-param([Parameter(Mandatory = $true)][string]$Dump, [string]$CountsOut = "")
+param([Parameter(Mandatory = $true)][string]$Dump, [string]$CountsOut = "", [string[]]$RunSql = @())
 $ErrorActionPreference = "Stop"
 foreach ($v in @(Get-ChildItem Env: | Where-Object { $_.Name -like "PG*" })) { Remove-Item "Env:$($v.Name)" }
 
@@ -139,9 +141,12 @@ select (select count(*) from pg_proc p join pg_namespace n on n.oid = p.pronames
   if ($CountsOut) { [IO.File]::WriteAllLines($CountsOut, [string[]]@($rows.Keys | ForEach-Object { "$_|$($rows[$_])" }), $utf8) }
   $sum = ($rows.Values | Measure-Object -Sum).Sum
   Write-Output "RESTORE OK: $($rows.Count) tables, $sum rows, $objects; $dropped pg_attver options left out; $([int]$clock.Elapsed.TotalSeconds) s."
+  foreach ($f in $RunSql) {
+    Write-Output (Run $psql "-X -q -At -w -h 127.0.0.1 -p $port -U postgres -d postgres -v ON_ERROR_STOP=1 -f `"$((Resolve-Path -LiteralPath $f).Path)`"").TrimEnd()
+  }
   $code = 0
 } catch {
-  Write-Output "RESTORE FAILED: $($_.Exception.Message)"
+  Write-Output "RESTORE OR REHEARSAL FAILED: $($_.Exception.Message)"
 } finally {
   Remove-Item Env:PGPASSWORD -ErrorAction SilentlyContinue
   $running = $false

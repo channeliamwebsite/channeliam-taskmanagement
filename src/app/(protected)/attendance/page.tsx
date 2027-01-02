@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 
+import { ROUTE_ROLES } from "@/lib/auth/roles";
 import { PageHeader, Section } from "@/components/app/page-header";
 import { UserAvatar } from "@/components/app/user-avatar";
 import { HistoryTable, MonthCalendar, WeekList } from "@/components/attendance/attendance-views";
@@ -19,7 +20,7 @@ import { NoWorkspace, getPageContext } from "../_components/context";
 export const metadata: Metadata = { title: "Attendance" };
 
 export default async function AttendancePage({ searchParams }: PageProps<"/attendance">) {
-  const { session, workspace: viewed } = await getPageContext();
+  const { session, workspace: viewed } = await getPageContext(ROUTE_ROLES["/attendance"]);
   if (!viewed) return <NoWorkspace session={session} />;
   // Attendance is recorded in a workspace the caller belongs to (071), which
   // may differ from the one a manager is currently viewing.

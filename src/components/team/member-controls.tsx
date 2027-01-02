@@ -22,10 +22,15 @@ import { Label } from "@/components/ui/label";
 import { NativeSelect } from "@/components/ui/native-select";
 import { createEmployee, reissueInvite, sendPasswordReset, setEmployeeActive, setWorkspaceAccess } from "@/lib/actions/employees";
 import { removeMember, setCanCreateClientsProjects, setCanCreateProjects, updateMemberProfile } from "@/lib/actions/workspace";
-import { ROLE_LABELS, type UserRole } from "@/lib/auth/roles";
+import { ROLE_LABELS, isEmployeeRole, type UserRole } from "@/lib/auth/roles";
 import type { AddEmployeeResult } from "@/lib/employee-workflow";
 
-const ROLES: UserRole[] = ["SUPER_ADMIN", "ADMIN", "OPERATIONAL_MANAGER", "INDIVIDUAL"];
+const ROLES: UserRole[] = ["SUPER_ADMIN", "ADMIN", "OPERATIONAL_MANAGER", "INDIVIDUAL", "DEVELOPER"];
+
+const ADMINISTRATIVE_NOTE: Partial<Record<UserRole, string>> = {
+  SUPER_ADMIN: "An administrative account: not in the employee list, no attendance, leave or tasks.",
+  DEVELOPER: "An administrative account for technical diagnostics only: not in the employee list, no attendance, leave or tasks, and no workspace.",
+};
 
 export type ManagerOption = { userId: string; name: string };
 export type WorkspaceOption = { id: string; name: string };
@@ -216,6 +221,7 @@ export function EmploymentForm({
               </option>
             ))}
           </NativeSelect>
+          {ADMINISTRATIVE_NOTE[role] ? <p className="text-xs text-muted-foreground">{ADMINISTRATIVE_NOTE[role]}</p> : null}
           {isSelf ? <p className="text-xs text-muted-foreground">You can&apos;t change your own role.</p> : null}
         </div>
         <div className="grid gap-1.5">
@@ -311,7 +317,7 @@ export function AccountPanel({
             </>
           ) : null}
         </div>
-      ) : member.isActive ? (
+      ) : member.isActive && isEmployeeRole(member.role) ? (
         <p className="text-xs text-muted-foreground">Add the employee to a workspace to send an invitation or a password reset.</p>
       ) : null}
       {workspaces.length ? (
@@ -530,7 +536,7 @@ export function AddEmployeeButton({ workspaceId, managers, departments }: { work
 
           {outcome?.status === "created" && outcome.delivery === "link" ? (
             <div className="grid gap-3">
-              <p className="rounded-lg bg-emerald-50 px-3 py-2 text-sm text-emerald-800">Account created and added to the workspace. No email was sent.</p>
+              <p className="rounded-lg bg-emerald-50 px-3 py-2 text-sm text-emerald-800">{isEmployeeRole(form.role) ? "Account created and added to the workspace." : "Account created."} No email was sent.</p>
               <CopyLink link={outcome.link} />
             </div>
           ) : null}
@@ -619,6 +625,7 @@ export function AddEmployeeButton({ workspaceId, managers, departments }: { work
                       </option>
                     ))}
                   </NativeSelect>
+                  {ADMINISTRATIVE_NOTE[form.role] ? <p className="text-xs text-muted-foreground">{ADMINISTRATIVE_NOTE[form.role]}</p> : null}
                 </div>
                 <div className="grid gap-1.5">
                   <Label htmlFor="add-manager">Reporting manager</Label>

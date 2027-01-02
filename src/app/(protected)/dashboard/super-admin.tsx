@@ -25,6 +25,7 @@ import { buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { isEmployeeRole } from "@/lib/auth/roles";
 import { summarizeTracking } from "@/lib/daily-tracking";
 import { loadDailyReportTimes, loadDailyTrackingRows } from "@/lib/data/daily-tracking-data";
 import { buildRangeReport } from "@/lib/data/hr-month";
@@ -98,7 +99,7 @@ const employeeCountRows = cache((ids: string, today: string, tz: string, from: s
 /** Active non-Super-Admin employees, sorted by name (super admins review; they do not report). */
 const employeesOf = (list: Awaited<ReturnType<typeof getCompanyWideMembers>>) =>
   list
-    .filter((m) => m.role !== "SUPER_ADMIN" && m.isActive)
+    .filter((m) => isEmployeeRole(m.role) && m.isActive)
     .map((m) => ({ userId: m.userId, name: displayName({ full_name: m.fullName, email: m.email }), team: m.team?.trim() || null }))
     .sort((a, b) => a.name.localeCompare(b.name));
 

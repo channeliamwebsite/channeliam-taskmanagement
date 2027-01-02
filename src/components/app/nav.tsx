@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  Activity,
   BarChart3,
   Briefcase,
   Bug,
@@ -64,6 +65,7 @@ const ICONS = {
   workflow: Workflow,
   turnaround: Timer,
   publishing: Send,
+  health: Activity,
 } satisfies Record<string, LucideIcon>;
 
 export type NavItem = { href: string; label: string; icon: keyof typeof ICONS; badge?: number };

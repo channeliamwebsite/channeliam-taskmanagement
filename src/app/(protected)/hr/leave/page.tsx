@@ -45,7 +45,7 @@ export default async function LeaveReviewPage({ searchParams }: PageProps<"/hr/l
   // leave itself, so it is not a target here either), with each one's current
   // CL balance for the form's live preview -- same getLeaveBalance call the
   // review table above already makes per applicant.
-  const recordable = (await listEmployees({})).filter((e) => e.role !== "SUPER_ADMIN");
+  const recordable = await listEmployees();
   const clAvailableByUser: Record<string, number | null> = {};
   await Promise.all(
     recordable.map(async (e) => {

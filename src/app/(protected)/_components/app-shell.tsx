@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 import { MobileNav, MobileNavProvider, MobileTabBar, Sidebar, type NavItem, type NavSection } from "@/components/app/nav";
 import { NotificationsMenu, SearchBox, UserMenu, type NotificationItem } from "@/components/app/topbar-menus";
 import { requireSession } from "@/lib/auth/dal";
-import { ROLE_LABELS, getPermissions } from "@/lib/auth/roles";
+import { ROLE_LABELS, getPermissions, homeRoute } from "@/lib/auth/roles";
 import { displayName } from "@/lib/domain";
 import { createClient } from "@/lib/supabase/server";
 
@@ -148,6 +148,7 @@ export async function AppShell({ children }: { children: ReactNode }) {
       items: [
         { href: "/settings", label: "Settings", icon: "settings" },
         { href: "/bugs", label: "Bug Reports", icon: "bugs" },
+        { href: "/developer", label: "System Health", icon: "health" },
       ],
     },
   ];
@@ -197,21 +198,26 @@ export async function AppShell({ children }: { children: ReactNode }) {
       ],
     },
   ];
+  const developerSections: NavSection[] = [{ title: "System", items: [{ href: "/developer", label: "System Health", icon: "health" }] }];
   const sections: NavSection[] =
-    role === "INDIVIDUAL"
+    role === "DEVELOPER"
+      ? developerSections
+      : role === "INDIVIDUAL"
       ? [myWork, individualAccount]
       : role === "ADMIN"
         ? [myWork, team, publishing, clientsProjects, adminAccount]
         : role === "OPERATIONAL_MANAGER"
           ? operationalManagerSections
           : superAdminSections;
-  const homeHref = role === "SUPER_ADMIN" ? "/dashboard" : "/my-day";
+  const homeHref = homeRoute(role);
   // Phone / tablet bottom bar: the four pages each role opens most; every
   // other link stays one tap away under "Menu". Only links already in the
   // role's menu, so this grants nothing new.
   const inbox: NavItem = { href: "/inbox", label: "Inbox", icon: "inbox", badge: notifications.unread };
   const quickLinks: NavItem[] =
-    role === "SUPER_ADMIN"
+    role === "DEVELOPER"
+      ? developerSections[0]!.items
+      : role === "SUPER_ADMIN"
       ? [
           { href: "/dashboard", label: "Dashboard", icon: "dashboard" },
           { href: "/team-today", label: "Team", icon: "teamtoday" },
@@ -234,10 +240,10 @@ export async function AppShell({ children }: { children: ReactNode }) {
         <div className="flex min-w-0 flex-1 flex-col">
           <header className="sticky top-0 z-30 flex h-16 items-center gap-3 border-b border-border/80 bg-card/85 px-[max(1rem,env(safe-area-inset-left))] backdrop-blur-md supports-backdrop-filter:bg-card/75 sm:px-6 lg:px-8">
             <MobileNav />
-            <SearchBox />
+            {role === "DEVELOPER" ? null : <SearchBox />}
             <div className="ml-auto flex items-center gap-2 sm:gap-3">
               <NotificationsMenu items={notifications.list} unread={notifications.unread} />
-              <UserMenu name={name} email={session.profile.email} roleLabel={roleLabel} userId={session.user.id} />
+              <UserMenu name={name} email={session.profile.email} roleLabel={roleLabel} userId={session.user.id} showSettings={role !== "DEVELOPER"} />
             </div>
           </header>
           {/* Bottom padding below lg keeps the last row clear of the fixed tab bar. */}

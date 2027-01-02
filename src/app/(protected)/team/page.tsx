@@ -5,8 +5,8 @@ import Link from "next/link";
 import { EmptyState, PageHeader, Section } from "@/components/app/page-header";
 import { UserAvatar } from "@/components/app/user-avatar";
 import { AddEmployeeButton, MemberActions } from "@/components/team/member-controls";
-import { ROLE_LABELS, ROLES, ROUTE_ROLES } from "@/lib/auth/roles";
-import { listActiveSuperAdmins } from "@/lib/data/employee-admin";
+import { EMPLOYEE_ROLES, ROLE_LABELS, ROUTE_ROLES, isEmployeeRole } from "@/lib/auth/roles";
+import { listCompanyManagers } from "@/lib/data/employee-admin";
 import { getAccountStatuses, type AccountStatus } from "@/lib/data/employees";
 import { listTasks } from "@/lib/data/tasks";
 import { departmentWorkspacesOf, getCompanyWideMembers, getMyWorkspaces, getWorkspaceMembers, workspaceToday } from "@/lib/data/workspace";
@@ -35,16 +35,16 @@ export default async function TeamPage({ searchParams }: PageProps<"/team">) {
   // company-wide (previously scoped to just the active workspace); Admin and
   // Individual are unchanged.
   const departmentWorkspaces = isSuperAdmin ? departmentWorkspacesOf(await getMyWorkspaces()) : [];
-  const [members, tasks, superAdmins, accountStatus] = await Promise.all([
+  const [members, tasks, companyManagers, accountStatus] = await Promise.all([
     isSuperAdmin
       ? getCompanyWideMembers()
-      : getWorkspaceMembers(workspace.id).then((ms) => ms.map((m) => ({ ...m, workspaceId: workspace.id }))),
+      : getWorkspaceMembers(workspace.id).then((ms) => ms.filter((m) => isEmployeeRole(m.role)).map((m) => ({ ...m, workspaceId: workspace.id }))),
     // Open/overdue/blocked counts below only involve unfinished tasks.
     isSuperAdmin
       ? Promise.all(departmentWorkspaces.map((w) => listTasks({ workspaceId: w.id, openOnly: true }))).then((lists) => lists.flat())
       : listTasks({ workspaceId: workspace.id, openOnly: true }),
     // Reporting-manager options: only super admins add or edit employees here.
-    isSuperAdmin ? listActiveSuperAdmins() : Promise.resolve([]),
+    isSuperAdmin ? listCompanyManagers() : Promise.resolve([]),
     // Super admin only: invitation / sign-in status from Supabase Auth (server-side
     // lookup), started with the queries above instead of after them; only the
     // listed members' entries are ever read. Workspace access is edited on /hr/employees/[id].
@@ -79,13 +79,13 @@ export default async function TeamPage({ searchParams }: PageProps<"/team">) {
     if (active === "inactive" && m.isActive) return false;
     return true;
   });
-  // Reporting managers: active Super Admins (company-wide, not workspace members)
-  // and this workspace's active Admins. Each person once.
+  // Reporting managers: active Super Admins, anyone who already is a reporting
+  // manager, and this workspace's active Admins. Each person once.
   const workspaceAdmins = members
     .filter((m) => m.isActive && m.role === "ADMIN")
     .map((m) => ({ userId: m.userId, name: `${nameOf.get(m.userId)!}${m.jobTitle?.trim() ? ` · ${m.jobTitle.trim()}` : " · Admin"}` }))
     .sort((a, b) => a.name.localeCompare(b.name));
-  const managers = [...superAdmins, ...workspaceAdmins].filter((m, i, all) => all.findIndex((o) => o.userId === m.userId) === i);
+  const managers = [...companyManagers, ...workspaceAdmins].filter((m, i, all) => all.findIndex((o) => o.userId === m.userId) === i);
 
   return (
     <>
@@ -147,7 +147,7 @@ export default async function TeamPage({ searchParams }: PageProps<"/team">) {
           Role
           <select name="role" defaultValue={role} className={selectClass}>
             <option value="">All roles</option>
-            {Object.values(ROLES).map((r) => (
+            {EMPLOYEE_ROLES.map((r) => (
               <option key={r} value={r}>
                 {ROLE_LABELS[r]}
               </option>
